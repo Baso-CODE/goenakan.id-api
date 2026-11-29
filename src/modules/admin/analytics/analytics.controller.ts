@@ -5,6 +5,7 @@ import { ApiError } from "../../../utils/api-error";
 import { NextFunction, Request, Response } from "express";
 import { injectable } from "tsyringe";
 import { AnalyticsFilterQuery } from "./analytics.helper";
+import { MarketingAnalyticsQuery } from "./marketing-analytics.service";
 import { AnalyticsService } from "./analytics.service";
 
 // =========================================================================
@@ -12,6 +13,8 @@ import { AnalyticsService } from "./analytics.service";
 // =========================================================================
 
 const VALID_RANGES = [
+  "this_month",
+  "last_month",
   "today",
   "7days",
   "14days",
@@ -355,6 +358,34 @@ export class AnalyticsController {
           range: queryParams.range,
           generatedAt: new Date().toISOString(),
         },
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  getMarketingAnalytics = async (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    try {
+      const base = this.parseFilterQuery(req, "this_month");
+      const query: MarketingAnalyticsQuery = {
+        ...base,
+        compare: req.query.compare === "true",
+        activity: req.query.activity ? String(req.query.activity) : undefined,
+        channelGroup: req.query.channelGroup ? String(req.query.channelGroup) : undefined,
+        platform: req.query.platform ? String(req.query.platform) : undefined,
+        campaign: req.query.campaign ? String(req.query.campaign) : undefined,
+        temperature: req.query.temperature ? String(req.query.temperature) : undefined,
+        country: req.query.country ? String(req.query.country) : undefined,
+      };
+      const data = await this.analyticsService.getMarketingAnalyticsData(query);
+      res.status(200).json({
+        success: true,
+        data,
+        meta: { range: query.range, generatedAt: new Date().toISOString() },
       });
     } catch (error) {
       next(error);

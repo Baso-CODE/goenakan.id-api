@@ -320,8 +320,9 @@ model CustomerProfile {
   avatarUrl String?
   addresses CustomerAddress[]
   carts     Cart[]
-  orders    WebOrder[]
-  crmLeads  CrmLead[]
+  orders        WebOrder[]
+  crmLeads      CrmLead[]
+  crmLeadCycles CrmLeadCycle[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -398,6 +399,8 @@ model Client {
   replacementOrders ReplacementOrder[]
   sampleHistories   SampleProductHistory[]
   successStories    SuccessStory[]
+  crmLeads          CrmLead[]
+  crmLeadCycles     CrmLeadCycle[]
 
   @@map("clients")
 }
@@ -1306,11 +1309,14 @@ model Order {
   replacementOrders    ReplacementOrder[]     @relation("OrderToReplacement")
   clientPurchaseOrder  ClientPurchaseOrder?
   whatsappClicks       WhatsappClick[]
+  isTest               Boolean                    @default(false)
+  marketingAttribution MarketingOrderAttribution?
 
   salesUserId String?
   salesUser   User?   @relation("OrderSalesUser", fields: [salesUserId], references: [id], onDelete: SetNull)
 
   @@index([salesUserId])
+  @@index([isTest])
   @@map("orders")
 }
 
@@ -2208,9 +2214,10 @@ model FinanceCategory {
   slug         String               @unique
   type         TransactionType
   description  String?
-  isActive     Boolean              @default(true)
-  isMarketing  Boolean              @default(false)
-  createdAt    DateTime             @default(now())
+  isActive          Boolean              @default(true)
+  isMarketing       Boolean              @default(false)
+  marketingPlatform String?              @db.VarChar(80)
+  createdAt         DateTime             @default(now())
   updatedAt    DateTime             @updatedAt
   transactions FinanceTransaction[]
 
@@ -2676,7 +2683,8 @@ model WhatsappClick {
   lead   ContactMessage? @relation(fields: [leadId], references: [id], onDelete: SetNull)
 
   // Relasi CRM Leads (WhatsApp CRM)
-  crmLeads CrmLead[]
+  crmLeads      CrmLead[]
+  crmLeadCycles CrmLeadCycle[]
 
   // Relasi order
   orderId String?
@@ -2850,11 +2858,63 @@ enum CrmCustomCodeType {
   CS_AGENT_CODE
 }
 
+enum CrmActivityType {
+  ONLINE
+  OFFLINE
+}
+
+enum CrmChannelGroup {
+  ADS
+  SOCIAL_MEDIA
+  SEO
+  REFERRAL
+  DIRECT
+  OFFLINE
+  NO_SOURCE
+}
+
+enum CrmLeadTemperature {
+  HOT
+  WARM
+  COLD
+}
+
+enum CrmAttributionMatchType {
+  CTWA
+  PARAM_EXISTS
+  PARAM_MATCH
+  REFERRER_HOST
+}
+
+model CrmAttributionRule {
+  id             String                  @id @default(uuid())
+  name           String                  @db.VarChar(120)
+  badgeLabel     String                  @db.VarChar(80)
+  badgeColor     String                  @default("#2563eb") @db.VarChar(20)
+  matchType      CrmAttributionMatchType
+  matchParam     String?                 @db.VarChar(80)
+  matchValue     String?                 @db.VarChar(255)
+  secondaryParam String?                 @db.VarChar(80)
+  secondaryValue String?                 @db.VarChar(255)
+  activity       CrmActivityType         @default(ONLINE)
+  channelGroup   CrmChannelGroup
+  platform       String                  @db.VarChar(80)
+  priority       Int                     @default(100)
+  isActive       Boolean                 @default(true)
+  isSystem       Boolean                 @default(false)
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+
+  @@index([isActive, priority])
+  @@map("crm_attribution_rules")
+}
+
 model CrmLeadStatusConfig {
   id         String   @id @default(uuid())
   key        String   @unique
   label      String
   color      String   @default("#2563eb")
+  keywords   Json?
   orderIndex Int      @default(0)
   isDefault  Boolean  @default(false)
   isWon      Boolean  @default(false)
@@ -2915,7 +2975,8 @@ model CrmCustomCode {
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
 
-  leads CrmLead[]
+  leads         CrmLead[]
+  crmLeadCycles CrmLeadCycle[]
 
   @@map("crm_custom_codes")
 }
@@ -2928,6 +2989,9 @@ model CrmLead {
 
   customerProfileId String?
   customerProfile   CustomerProfile? @relation(fields: [customerProfileId], references: [id], onDelete: SetNull)
+
+  clientId String?
+  client   Client? @relation(fields: [clientId], references: [id], onDelete: SetNull)
 
   assignedToUserId String?
   assignedToUser   User?           @relation("CrmLeadAssignedTo", fields: [assignedToUserId], references: [id], onDelete: SetNull)
@@ -2944,15 +3008,139 @@ model CrmLead {
   statusConfig  CrmLeadStatusConfig? @relation(fields: [status], references: [key])
   lastMessage   String?              @db.Text
   lastMessageAt DateTime?
-  unreadCount   Int                  @default(0)
-  labels        String?              @db.Text
-  createdAt     DateTime             @default(now())
-  updatedAt     DateTime             @updatedAt
+  unreadCount           Int                 @default(0)
+  labels                String?             @db.Text
+  activeCycleId         String?
+  activity              CrmActivityType?
+  channelGroup          CrmChannelGroup     @default(NO_SOURCE)
+  platform              String?             @db.VarChar(80)
+  sourceBadgeLabel      String?             @db.VarChar(80)
+  sourceBadgeColor      String?             @db.VarChar(20)
+  isAutoAttributed      Boolean             @default(false)
+  utmCampaign           String?             @db.VarChar(255)
+  ctwaClid              String?             @db.VarChar(255)
+  ctwaSourceId          String?             @db.VarChar(255)
+  sourceNotes           String?             @db.Text
+  countryCode           String?             @db.VarChar(10)
+  temperature           CrmLeadTemperature?
+  temperatureLocked     Boolean             @default(false)
+  temperatureUpdatedAt  DateTime?
+  lostReason            String?             @db.VarChar(80)
+  lostReasonNote        String?             @db.Text
+  productCategoryIds    Json?
+  lastCustomerMessageAt DateTime?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
 
-  notes CrmLeadNote[]
+  notes  CrmLeadNote[]
+  cycles CrmLeadCycle[]
 
+  @@index([clientId])
   @@index([whatsappClickId])
+  @@index([channelGroup, platform])
+  @@index([temperature])
   @@map("crm_leads")
+}
+
+model CrmLeadCycle {
+  id                String              @id @default(uuid())
+  leadId            String
+  lead              CrmLead             @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  whatsappClickId   String?
+  whatsappClick     WhatsappClick?      @relation(fields: [whatsappClickId], references: [id], onDelete: SetNull)
+  sourceCodeId      String?
+  sourceCode        CrmCustomCode?      @relation(fields: [sourceCodeId], references: [id], onDelete: SetNull)
+  clientId          String?
+  client            Client?             @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  customerProfileId String?
+  customerProfile   CustomerProfile?    @relation(fields: [customerProfileId], references: [id], onDelete: SetNull)
+
+  activity          CrmActivityType?
+  channelGroup      CrmChannelGroup     @default(NO_SOURCE)
+  platform          String?             @db.VarChar(80)
+  sourceBadgeLabel  String?             @db.VarChar(80)
+  sourceBadgeColor  String?             @db.VarChar(20)
+  isAutoAttributed  Boolean             @default(false)
+  utmCampaign       String?             @db.VarChar(255)
+  ctwaClid          String?             @db.VarChar(255)
+  ctwaSourceId      String?             @db.VarChar(255)
+  sourceNotes       String?             @db.Text
+  websitePagePath   String?             @db.VarChar(1000)
+
+  temperature          CrmLeadTemperature?
+  temperatureLocked    Boolean             @default(false)
+  temperatureUpdatedAt DateTime?
+  lostReason           String?             @db.VarChar(80)
+  lostReasonNote       String?             @db.Text
+  productCategoryIds   Json?
+
+  openedAt              DateTime            @default(now())
+  lastCustomerMessageAt DateTime?
+  lastActivityAt        DateTime            @default(now())
+  closedAt              DateTime?
+  finalStatus           String              @default("NEW")
+  isClosed              Boolean             @default(false)
+
+  orderAttributions     MarketingOrderAttribution[]
+
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  @@index([leadId, openedAt])
+  @@index([clientId, openedAt])
+  @@index([channelGroup, platform])
+  @@index([temperature])
+  @@map("crm_lead_cycles")
+}
+
+model DailyExchangeRate {
+  id           String   @id @default(uuid())
+  dateKey      String   @db.VarChar(10)
+  currencyCode String   @db.VarChar(10)
+  rateToIdr    Decimal  @db.Decimal(18, 6)
+  source       String   @default("exchangerate-api")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([dateKey, currencyCode])
+  @@index([currencyCode, dateKey])
+  @@map("daily_exchange_rates")
+}
+
+model MarketingOrderAttribution {
+  id                 String              @id @default(uuid())
+  orderId            String              @unique
+  order              Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  clientId           String
+  attributedCycleId  String?
+  attributedCycle    CrmLeadCycle?       @relation(fields: [attributedCycleId], references: [id], onDelete: SetNull)
+
+  firstPaidInvoiceId Int
+  firstPaidAt        DateTime
+  paidDateKey        String              @db.VarChar(10)
+  orderDate          DateTime
+  currencyCode       String              @db.VarChar(10)
+  originalAmount     Decimal             @db.Decimal(18, 2)
+  exchangeRateToIdr  Decimal             @db.Decimal(18, 6)
+  revenueIdr         Decimal             @db.Decimal(18, 2)
+  isRepeatCustomer   Boolean             @default(false)
+  daysFromLeadToPaid Int?
+
+  activity           CrmActivityType?
+  channelGroup       CrmChannelGroup     @default(NO_SOURCE)
+  platform           String?             @db.VarChar(80)
+  utmCampaign        String?             @db.VarChar(255)
+  leadTemperature    CrmLeadTemperature?
+  countryCode        String?             @db.VarChar(10)
+
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  @@index([paidDateKey])
+  @@index([attributedCycleId])
+  @@index([channelGroup, platform, paidDateKey])
+  @@map("marketing_order_attributions")
 }
 
 model CrmLeadNote {
@@ -2979,6 +3167,8 @@ model CrmSetting {
   defaultAssignMethod   CrmAssignMethod @default(CLAIM)
   slaThresholdMinutes   Int             @default(15)
   blacklistedNumbers    String?         @db.Text
+  pipelineSyncEnabled   Boolean         @default(true)
+  pipelineEventMap      Json?
   createdAt             DateTime        @default(now())
   updatedAt             DateTime        @updatedAt
 

@@ -23,6 +23,7 @@ export class CrmStatusRouter {
 
     this.router.get("/", this.crmStatusController.getStatuses);
     this.router.post("/", validateBody(CreateCrmStatusDTO), this.crmStatusController.createStatus);
+    this.router.post("/seed-erp", this.crmStatusController.seedErpStages);
     this.router.put("/reorder", this.crmStatusController.reorderStatuses);
     this.router.put("/:id", validateBody(UpdateCrmStatusDTO), this.crmStatusController.updateStatus);
     this.router.patch("/:id", validateBody(UpdateCrmStatusDTO), this.crmStatusController.updateStatus);

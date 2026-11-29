@@ -3,6 +3,7 @@ import { inject, injectable } from "tsyringe";
 import { AnalyticsFilterQuery } from "./analytics.helper";
 
 import { CustomerAnalyticsService } from "./customer-analytics.service";
+import { MarketingAnalyticsQuery, MarketingAnalyticsService } from "./marketing-analytics.service";
 import { OpsAnalyticsService } from "./ops-analytics.service";
 import { QuotationAnalyticsService } from "./quotation-analytics.service";
 import { SalesOverviewService } from "./sales-overview.service";
@@ -32,9 +33,16 @@ export class AnalyticsService {
     @inject(SalesPerformanceService)
     public readonly salesPerformance: SalesPerformanceService,
 
+    @inject(MarketingAnalyticsService)
+    private readonly marketingAnalyticsService: MarketingAnalyticsService,
+
     @inject(SampleAnalyticsService)
     private readonly sampleAnalyticsService: SampleAnalyticsService,
   ) {}
+
+  getMarketingAnalyticsData(query: MarketingAnalyticsQuery) {
+    return this.marketingAnalyticsService.getMarketingAnalytics(query);
+  }
 
   getSalesOverviewData(query: AnalyticsFilterQuery) {
     return this.salesOverviewService.getSalesOverview(query);

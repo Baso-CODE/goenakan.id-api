@@ -89,6 +89,7 @@ import { CrmStatusRouter } from "./modules/admin/crm/statuses/crmStatus.router";
 import { CrmLabelRouter } from "./modules/admin/crm/labels/crmLabel.router";
 import { CrmTemplateRouter } from "./modules/admin/crm/templates/crmTemplate.router";
 import { CrmNotificationRouter } from "./modules/admin/crm/notifications/crmNotification.router";
+import { CrmAttributionRuleRouter } from "./modules/admin/crm/attribution-rules/crmAttributionRule.router";
 import swaggerUi from "swagger-ui-express";
 import { swaggerDocument } from "./docs/swagger";
 import { initializeCronJobs } from "./utils/cron";
@@ -209,6 +210,7 @@ export default class App {
     const crmLabelRouter = container.resolve(CrmLabelRouter);
     const crmTemplateRouter = container.resolve(CrmTemplateRouter);
     const crmNotificationRouter = container.resolve(CrmNotificationRouter);
+    const crmAttributionRuleRouter = container.resolve(CrmAttributionRuleRouter);
 
     this.app.get("/", (_, res) => {
       res.send("Welcome");
@@ -310,6 +312,7 @@ export default class App {
     this.app.use("/crm/labels", crmLabelRouter.getRouter());
     this.app.use("/crm/templates", crmTemplateRouter.getRouter());
     this.app.use("/crm/notifications", crmNotificationRouter.getRouter());
+    this.app.use("/crm/attribution-rules", crmAttributionRuleRouter.getRouter());
   }
   private handleError(): void {
     this.app.use(errorMiddleware);

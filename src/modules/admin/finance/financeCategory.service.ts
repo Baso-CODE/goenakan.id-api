@@ -73,6 +73,10 @@ export class FinanceCategoryService {
         slug: slug,
         type: data.type,
         description: data.description || null,
+        isMarketing: data.isMarketing ?? false,
+        marketingPlatform: data.isMarketing
+          ? data.marketingPlatform?.trim() || null
+          : null,
         // isActive default dari Prisma adalah true
       },
     });
@@ -115,6 +119,12 @@ export class FinanceCategoryService {
         type: data.type,
         description: data.description,
         isActive: data.isActive,
+        ...(data.isMarketing !== undefined && { isMarketing: data.isMarketing }),
+        ...(data.isMarketing === false
+          ? { marketingPlatform: null }
+          : data.marketingPlatform !== undefined
+            ? { marketingPlatform: data.marketingPlatform?.trim() || null }
+            : {}),
       },
     });
   }

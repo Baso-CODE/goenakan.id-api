@@ -1,5 +1,5 @@
 import { CrmAssignMethod } from "@prisma/client";
-import { IsBoolean, IsEnum, IsInt, IsOptional, IsString } from "class-validator";
+import { IsBoolean, IsEnum, IsInt, IsObject, IsOptional, IsString } from "class-validator";
 
 export class UpdateCrmSettingDTO {
   @IsOptional()
@@ -29,4 +29,12 @@ export class UpdateCrmSettingDTO {
   @IsOptional()
   @IsString()
   blacklistedNumbers?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  pipelineSyncEnabled?: boolean;
+
+  @IsOptional()
+  @IsObject()
+  pipelineEventMap?: Record<string, string | null>;
 }

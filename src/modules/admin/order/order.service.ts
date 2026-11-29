@@ -10,6 +10,7 @@ import { CloudinaryService } from "../../cloudinary/cloudinary.service";
 import { PaginationService } from "../../pagination/pagination.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { WhatsappNotificationService } from "../../whatsapp/notification/whatsapp-notification.service";
+import { CrmPipelineSyncService } from "../crm/leads/crmPipelineSync.service";
 import { CreateOrderDTO } from "./dto/createOrder.dto";
 import { UpdateOrderDTO } from "./dto/upadateOrder.dto";
 
@@ -28,6 +29,7 @@ export class OrderService {
     private whatsappNotification: WhatsappNotificationService,
     private readonly counterService: CounterService,
     private readonly cloudinary: CloudinaryService,
+    private readonly crmPipelineSync?: CrmPipelineSyncService,
   ) {}
 
   // ====================================================================
@@ -373,6 +375,19 @@ export class OrderService {
 
       return order;
     });
+
+    if (newOrder.clientId) {
+      this.crmPipelineSync
+        ?.syncByClientId(
+          newOrder.clientId,
+          `Order ${newOrder.orderNumber || newOrder.id} (${newOrder.salesCategory}) dibuat`,
+          newOrder.createdById ?? undefined,
+        )
+        .catch((err) =>
+          console.warn("[CRM Pipeline Sync - createOrder]", err?.message || err),
+        );
+    }
+
     return newOrder;
   }
 
@@ -598,7 +613,7 @@ export class OrderService {
     // DATABASE TRANSACTION
     // ======================================================
 
-    return this.prisma.$transaction(async (tx) => {
+    const updatedOrder = await this.prisma.$transaction(async (tx) => {
       if (shouldUpdateProducts) {
         await tx.orderProduct.deleteMany({
           where: { orderId: id },
@@ -710,6 +725,20 @@ export class OrderService {
         },
       });
     });
+
+    if (updatedOrder.clientId) {
+      this.crmPipelineSync
+        ?.syncByClientId(
+          updatedOrder.clientId,
+          `Order ${updatedOrder.orderNumber || updatedOrder.id} -> ${updatedOrder.status}`,
+          updatedOrder.updatedById ?? undefined,
+        )
+        .catch((err) =>
+          console.warn("[CRM Pipeline Sync - updateOrder]", err?.message || err),
+        );
+    }
+
+    return updatedOrder;
   }
 
   async deleteOrder(id: string) {
@@ -1129,6 +1158,7 @@ export class OrderService {
       dateOrder: order.dateOrder,
       status: order.status,
       salesCategory: order.salesCategory,
+      isTest: Boolean(order.isTest),
       shippingAddress: order.shippingAddress,
       totalAmount: totalOrderAmount,
       totalInvoiced,
@@ -2318,7 +2348,7 @@ export class OrderService {
   // ====================================================================
 
   async cancelOrder(id: string, userId?: string) {
-    return this.prisma.$transaction(
+    const cancelResult = await this.prisma.$transaction(
       async (tx) => {
         // =====================================================
         // 1. GET ORDER + RELATED FINANCIAL DATA
@@ -2478,6 +2508,20 @@ export class OrderService {
         timeout: 30000,
       },
     );
+
+    if (cancelResult.data?.clientId) {
+      this.crmPipelineSync
+        ?.syncByClientId(
+          cancelResult.data.clientId,
+          `Order ${cancelResult.data.orderNumber || cancelResult.data.id} dibatalkan`,
+          userId,
+        )
+        .catch((err) =>
+          console.warn("[CRM Pipeline Sync - cancelOrder]", err?.message || err),
+        );
+    }
+
+    return cancelResult;
   }
 
   // ====================================================================
@@ -2599,6 +2643,30 @@ export class OrderService {
         },
       };
     }
+  }
+
+  async setOrderTestFlag(orderId: string, isTest: boolean) {
+    const existing = await this.prisma.order.findUnique({
+      where: { id: orderId },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new ApiError("Order tidak ditemukan", 404);
+    }
+
+    const updated = await this.prisma.order.update({
+      where: { id: orderId },
+      data: { isTest: Boolean(isTest) },
+      select: { id: true, orderNumber: true, isTest: true },
+    });
+
+    if (Boolean(isTest) && this.prisma.marketingOrderAttribution) {
+      await this.prisma.marketingOrderAttribution
+        .deleteMany({ where: { orderId } })
+        .catch(() => {});
+    }
+
+    return updated;
   }
 
   // Fungsi helper privat untuk mengeksekusi penghapusan database & file fisik

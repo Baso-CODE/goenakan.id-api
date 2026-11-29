@@ -85,6 +85,12 @@ export class AnalyticsRouter {
       verifySuperAdmin,
       this.analyticsController.getSampleAnalytics,
     );
+
+    // TAB 7: MARKETING DASHBOARD
+    this.router.get(
+      "/marketing",
+      this.analyticsController.getMarketingAnalytics,
+    );
   };
 
   getRouter(): Router {

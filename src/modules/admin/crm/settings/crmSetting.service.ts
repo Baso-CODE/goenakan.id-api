@@ -1,6 +1,10 @@
-import { CrmAssignMethod } from "@prisma/client";
+import { CrmAssignMethod, Prisma } from "@prisma/client";
 import { injectable, singleton } from "tsyringe";
 import { PrismaService } from "../../../prisma/prisma.service";
+import {
+  DEFAULT_PIPELINE_EVENT_MAP,
+  normalizePipelineEventMap,
+} from "../leads/crmPipelineDefaults";
 
 export interface WaSessionItem {
   id: string;
@@ -31,11 +35,16 @@ export class CrmSettingService {
           ignoreBroadcasts: true,
           defaultAssignMethod: CrmAssignMethod.CLAIM,
           slaThresholdMinutes: 15,
+          pipelineSyncEnabled: true,
+          pipelineEventMap: DEFAULT_PIPELINE_EVENT_MAP as Prisma.InputJsonValue,
         },
       });
     }
 
-    return setting;
+    return {
+      ...setting,
+      pipelineEventMap: normalizePipelineEventMap(setting.pipelineEventMap),
+    };
   }
 
   async updateSettings(data: {
@@ -46,7 +55,14 @@ export class CrmSettingService {
     defaultAssignMethod?: CrmAssignMethod;
     slaThresholdMinutes?: number;
     blacklistedNumbers?: string;
+    pipelineSyncEnabled?: boolean;
+    pipelineEventMap?: Record<string, string | null>;
   }) {
+    const normalizedMap =
+      data.pipelineEventMap !== undefined
+        ? (normalizePipelineEventMap(data.pipelineEventMap) as Prisma.InputJsonValue)
+        : undefined;
+
     const updated = await this.prisma.crmSetting.upsert({
       where: { id: "default" },
       update: {
@@ -57,6 +73,8 @@ export class CrmSettingService {
         ...(data.defaultAssignMethod !== undefined && { defaultAssignMethod: data.defaultAssignMethod }),
         ...(data.slaThresholdMinutes !== undefined && { slaThresholdMinutes: data.slaThresholdMinutes }),
         ...(data.blacklistedNumbers !== undefined && { blacklistedNumbers: data.blacklistedNumbers }),
+        ...(data.pipelineSyncEnabled !== undefined && { pipelineSyncEnabled: data.pipelineSyncEnabled }),
+        ...(normalizedMap !== undefined && { pipelineEventMap: normalizedMap }),
       },
       create: {
         id: "default",
@@ -67,6 +85,9 @@ export class CrmSettingService {
         defaultAssignMethod: data.defaultAssignMethod ?? CrmAssignMethod.CLAIM,
         slaThresholdMinutes: data.slaThresholdMinutes ?? 15,
         blacklistedNumbers: data.blacklistedNumbers || null,
+        pipelineSyncEnabled: data.pipelineSyncEnabled ?? true,
+        pipelineEventMap:
+          normalizedMap ?? (DEFAULT_PIPELINE_EVENT_MAP as Prisma.InputJsonValue),
       },
     });
 
@@ -77,7 +98,10 @@ export class CrmSettingService {
       });
     }
 
-    return updated;
+    return {
+      ...updated,
+      pipelineEventMap: normalizePipelineEventMap(updated.pipelineEventMap),
+    };
   }
 
   /**
