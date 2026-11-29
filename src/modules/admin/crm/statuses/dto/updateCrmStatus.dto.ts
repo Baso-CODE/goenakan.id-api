@@ -1,4 +1,4 @@
-import { IsBoolean, IsInt, IsOptional, IsString } from "class-validator";
+import { IsArray, IsBoolean, IsInt, IsOptional, IsString } from "class-validator";
 
 export class UpdateCrmStatusDTO {
   @IsOptional()
@@ -24,4 +24,9 @@ export class UpdateCrmStatusDTO {
   @IsOptional()
   @IsInt()
   orderIndex?: number;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  keywords?: string[];
 }

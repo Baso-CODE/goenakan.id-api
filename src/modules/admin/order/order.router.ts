@@ -81,6 +81,7 @@ export class OrderRouter {
     );
 
     this.router.patch("/:id/cancel", this.orderController.cancelOrder);
+    this.router.patch("/:id/test-flag", this.orderController.setOrderTestFlag);
 
     // 12. Tracking by ID (Statis di atas `/:id`) -> Otomatis butuh 'read'
     this.router.get("/:id/tracking", this.orderController.getForTracking);

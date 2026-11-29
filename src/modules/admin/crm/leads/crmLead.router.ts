@@ -29,13 +29,21 @@ export class CrmLeadRouter {
     this.router.use(this.nextAuthMiddleware.verifyNextAuthToken);
 
     this.router.get("/", this.crmLeadController.getLeads);
+    this.router.get("/pipeline", this.crmLeadController.getPipelineBoard);
+    this.router.post("/auto-link-clients", this.crmLeadController.autoLinkClients);
     this.router.get("/cs-users", this.crmLeadController.getCsUsers);
     this.router.post("/auto-classify", this.crmLeadController.autoClassifyAllLeads);
+    this.router.post("/auto-stage-keywords", this.crmLeadController.autoStageByKeywords);
+    this.router.post("/sync-marketing-attribution", this.crmLeadController.syncMarketingAttribution);
+    this.router.get("/marketing-options", this.crmLeadController.getMarketingOptions);
     this.router.post("/scan-history", this.crmLeadController.scanHistory);
     this.router.post("/sync-from-wa", this.crmLeadController.syncFromWa);
     this.router.post("/batch-sync", this.crmLeadController.batchSync);
     this.router.get("/customers/search", this.crmLeadController.searchCustomers);
     this.router.get("/:id", this.crmLeadController.getLeadById);
+    this.router.get("/:id/cycles", this.crmLeadController.getLeadCycles);
+    this.router.patch("/:id/marketing-details", this.crmLeadController.updateMarketingDetails);
+    this.router.post("/:id/sync-pipeline", this.crmLeadController.syncLeadPipeline);
     this.router.patch("/:id/name", validateBody(UpdateLeadNameDTO), this.crmLeadController.updateName);
     this.router.post("/:id/link-customer", validateBody(LinkCustomerDTO), this.crmLeadController.linkCustomer);
     this.router.post("/:id/unlink-customer", this.crmLeadController.unlinkCustomer);

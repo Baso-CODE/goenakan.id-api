@@ -9,6 +9,8 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { buildQuotationTrackingEvent } from "../../tracking-outbox/quotation-tracking.helper";
 import { resolveDocumentSigner } from "../document-signer/document-signer.helper";
 import { ChangeQuotationSignerDTO } from "./dto/changeQuotationSigner.dto";
+import { CrmPipelineSyncService } from "../crm/leads/crmPipelineSync.service";
+import { LeadTemperatureService } from "../crm/leads/leadTemperature.service";
 import { CreateFollowUpDTO } from "./dto/follow-up.dto";
 import { CreateQuotationDTO, UpdateQuotationDTO } from "./dto/quotation.dto";
 
@@ -19,6 +21,8 @@ export class QuotationService {
     private readonly pagination: PaginationService,
     private readonly cloudinary: CloudinaryService,
     private readonly counterService: CounterService,
+    private readonly crmPipelineSync?: CrmPipelineSyncService,
+    private readonly leadTemperature?: LeadTemperatureService,
   ) {}
 
   // ====================================================================
@@ -656,6 +660,23 @@ export class QuotationService {
       return quotation;
     });
 
+    if (newQuotation.clientId) {
+      this.crmPipelineSync
+        ?.syncByClientId(
+          newQuotation.clientId,
+          `Quotation ${newQuotation.quotationNumber || newQuotation.id} (${newQuotation.status})`,
+          newQuotation.userId ?? undefined,
+        )
+        .catch((err) =>
+          console.warn("[CRM Pipeline Sync - createQuotation]", err?.message || err),
+        );
+      this.leadTemperature
+        ?.markHotAndLockByClientId(newQuotation.clientId)
+        .catch((err) =>
+          console.warn("[CRM Temp HOT - createQuotation]", err?.message || err),
+        );
+    }
+
     return newQuotation;
   }
 
@@ -756,7 +777,7 @@ export class QuotationService {
       }
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const updatedQuotation = await this.prisma.$transaction(async (tx) => {
       let newSubTotal = existing.subTotal;
       let newTotalAmount = existing.totalAmount;
 
@@ -1073,6 +1094,25 @@ export class QuotationService {
 
       return updatedQuotation;
     });
+
+    if (updatedQuotation.clientId) {
+      this.crmPipelineSync
+        ?.syncByClientId(
+          updatedQuotation.clientId,
+          `Quotation ${updatedQuotation.quotationNumber || updatedQuotation.id} -> ${updatedQuotation.status}`,
+          updatedQuotation.updatedById ?? updatedQuotation.userId ?? undefined,
+        )
+        .catch((err) =>
+          console.warn("[CRM Pipeline Sync - updateQuotation]", err?.message || err),
+        );
+      this.leadTemperature
+        ?.markHotAndLockByClientId(updatedQuotation.clientId)
+        .catch((err) =>
+          console.warn("[CRM Temp HOT - updateQuotation]", err?.message || err),
+        );
+    }
+
+    return updatedQuotation;
   }
 
   // ==========================================
@@ -1088,12 +1128,17 @@ export class QuotationService {
 
   // Tambah Follow Up Baru
   async addFollowUp(quotationId: string, data: CreateFollowUpDTO) {
-    return this.prisma.$transaction(async (tx) => {
+    let clientIdForSync: string | null = null;
+    let quotationNumberForSync: string | null = null;
+
+    const followUp = await this.prisma.$transaction(async (tx) => {
       const quotation = await tx.quotation.findUnique({
         where: { id: quotationId },
         select: {
           id: true,
           status: true,
+          clientId: true,
+          quotationNumber: true,
         },
       });
 
@@ -1101,8 +1146,11 @@ export class QuotationService {
         throw new ApiError("Quotation not found", 404);
       }
 
+      clientIdForSync = quotation.clientId;
+      quotationNumberForSync = quotation.quotationNumber;
+
       // 1. Simpan follow-up
-      const followUp = await tx.quotationFollowUp.create({
+      const createdFollowUp = await tx.quotationFollowUp.create({
         data: {
           quotationId,
           name: data.name,
@@ -1145,8 +1193,21 @@ export class QuotationService {
         });
       }
 
-      return followUp;
+      return createdFollowUp;
     });
+
+    if (clientIdForSync) {
+      this.crmPipelineSync
+        ?.syncByClientId(
+          clientIdForSync,
+          `Follow-Up Quotation ${quotationNumberForSync || quotationId} (${data.name})`,
+        )
+        .catch((err) =>
+          console.warn("[CRM Pipeline Sync - addFollowUp]", err?.message || err),
+        );
+    }
+
+    return followUp;
   }
 
   // Get History Follow Up

@@ -1,7 +1,11 @@
-import { IsNotEmpty, IsString } from "class-validator";
+import { IsOptional, IsString } from "class-validator";
 
 export class LinkCustomerDTO {
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  customerProfileId!: string;
+  customerProfileId?: string;
+
+  @IsOptional()
+  @IsString()
+  clientId?: string;
 }

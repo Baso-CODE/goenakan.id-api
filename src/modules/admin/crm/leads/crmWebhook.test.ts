@@ -159,4 +159,211 @@ describe("CrmLeadService - processWebhookEvent", () => {
     expect(labels).toContain("Urgent / Deadline");
     expect(labels).toContain("Partai Besar");
   });
+
+  it("harus menggeser stage lead otomatis saat pesan masuk pelanggan (fromMe: false) cocok dengan keyword stage", async () => {
+    mockPrisma.crmLeadStatusConfig = {
+      findMany: jest.fn().mockResolvedValue([
+        { id: "st-new", key: "NEW", label: "Lead Baru", orderIndex: 1, isDefault: true, keywords: [] },
+        { id: "st-qt", key: "QUOTATION_SENT", label: "Quotation Terkirim", orderIndex: 3, keywords: ["penawaran"] },
+      ]),
+    };
+    mockPrisma.crmLeadNote = { create: jest.fn().mockResolvedValue({}) };
+    mockPrisma.user = { findFirst: jest.fn().mockResolvedValue({ id: "user-admin-1" }) };
+
+    mockPrisma.crmLead.findUnique.mockResolvedValueOnce({ id: "lead-kw-1", unreadCount: 0 });
+    mockPrisma.crmLead.upsert.mockResolvedValue({
+      id: "lead-kw-1",
+      phoneNumber: "628111222333",
+      status: "NEW",
+      assignedToUserId: null,
+      clientId: null,
+    });
+    mockPrisma.crmLead.update.mockResolvedValue({
+      id: "lead-kw-1",
+      phoneNumber: "628111222333",
+      status: "QUOTATION_SENT",
+      assignedToUserId: null,
+      clientId: null,
+    });
+
+    const res = await crmLeadService.processWebhookEvent({
+      event: "message",
+      payload: {
+        from: "628111222333@c.us",
+        body: "Halo kak, boleh minta penawaran harga 100 pcs?",
+        fromMe: false,
+        timestamp: 1732000200,
+      },
+    });
+
+    expect(res.handled).toBe(true);
+    expect(mockPrisma.crmLead.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "lead-kw-1" },
+        data: { status: "QUOTATION_SENT" },
+      }),
+    );
+    expect(mockPrisma.crmLeadNote.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          leadId: "lead-kw-1",
+          userId: "user-admin-1",
+          content: '[Auto-Stage Keyword: "penawaran"] -> Quotation Terkirim',
+        }),
+      }),
+    );
+    expect(res.lead.status).toBe("QUOTATION_SENT");
+  });
+
+  it("tidak boleh menggeser stage dari pesan keluar CS (fromMe: true) meskipun mengandung keyword stage", async () => {
+    mockPrisma.crmLeadStatusConfig = {
+      findMany: jest.fn().mockResolvedValue([
+        { id: "st-new", key: "NEW", label: "Lead Baru", orderIndex: 1, keywords: [] },
+        { id: "st-qt", key: "QUOTATION_SENT", label: "Quotation Terkirim", orderIndex: 3, keywords: ["penawaran"] },
+      ]),
+    };
+
+    mockPrisma.crmLead.findUnique.mockResolvedValueOnce({
+      id: "lead-cs-1",
+      phoneNumber: "628111222444",
+      status: "NEW",
+    });
+    mockPrisma.crmLead.update.mockResolvedValue({
+      id: "lead-cs-1",
+      status: "NEW",
+      lastMessage: "Penawaran akan segera kami kirim",
+      unreadCount: 0,
+    });
+
+    const res = await crmLeadService.processWebhookEvent({
+      event: "message.any",
+      payload: {
+        from: "628111222444@c.us",
+        body: "Penawaran akan segera kami kirim",
+        fromMe: true,
+        timestamp: 1732000300,
+      },
+    });
+
+    expect(res.handled).toBe(true);
+    expect(mockPrisma.crmLeadStatusConfig.findMany).not.toHaveBeenCalled();
+    expect(res.lead.status).toBe("NEW");
+  });
+
+  it("autoStageByKeywords hanya memindahkan stage maju dan melewati stage terkunci (WON)", async () => {
+    mockPrisma.crmLeadStatusConfig = {
+      findMany: jest.fn().mockResolvedValue([
+        { id: "st-new", key: "NEW", label: "Lead Baru", orderIndex: 1, keywords: [] },
+        { id: "st-fu", key: "IN_PROGRESS", label: "Follow Up", orderIndex: 2, keywords: ["harga"] },
+        { id: "st-won", key: "WON", label: "Deal / SPK Terbit", orderIndex: 4, isWon: true, keywords: ["lunas"] },
+      ]),
+    };
+    mockPrisma.crmLeadNote = { create: jest.fn().mockResolvedValue({}) };
+    mockPrisma.crmLead.findMany = jest.fn().mockResolvedValue([
+      {
+        id: "lead-a",
+        phoneNumber: "6281110001",
+        status: "NEW",
+        lastMessage: "Kak harga satuan berapa?",
+        assignedToUserId: "cs-1",
+      },
+      {
+        id: "lead-b",
+        phoneNumber: "6281110002",
+        status: "WON",
+        lastMessage: "Harga revisinya gimana?",
+        assignedToUserId: "cs-1",
+      },
+    ]);
+    mockPrisma.crmLead.update.mockResolvedValue({ id: "lead-a", status: "IN_PROGRESS" });
+
+    const summary = await crmLeadService.autoStageByKeywords("admin-1");
+
+    expect(summary.total).toBe(2);
+    expect(summary.updated).toBe(1);
+    expect(summary.details).toEqual([
+      {
+        leadId: "lead-a",
+        phoneNumber: "6281110001",
+        fromStatus: "NEW",
+        toStatus: "IN_PROGRESS",
+        matchedKeyword: "harga",
+      },
+    ]);
+    expect(mockPrisma.crmLead.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("menangkap externalAdReply (CTWA Meta Ads) dan countryCode dari webhook masuk", async () => {
+    mockPrisma.crmLead.findUnique.mockResolvedValueOnce(null);
+    mockPrisma.crmLead.upsert.mockResolvedValue({
+      id: "lead-ctwa-1",
+      phoneNumber: "62812999888",
+      status: "NEW",
+      countryCode: "ID",
+      channelGroup: "ADS",
+      platform: "Meta Ads",
+      ctwaClid: "ctwa-999",
+    });
+
+    const res = await crmLeadService.processWebhookEvent({
+      event: "message",
+      payload: {
+        from: "62812999888@c.us",
+        body: "Halo kak, saya lihat iklan IG",
+        fromMe: false,
+        timestamp: 1732000400,
+        _data: {
+          contextInfo: {
+            externalAdReply: {
+              ctwaClid: "ctwa-999",
+              sourceId: "ad-55",
+            },
+          },
+        },
+      },
+    });
+
+    expect(res.handled).toBe(true);
+    expect(mockPrisma.crmLead.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          countryCode: "ID",
+          channelGroup: "ADS",
+          platform: "Meta Ads",
+          ctwaClid: "ctwa-999",
+          ctwaSourceId: "ad-55",
+        }),
+      }),
+    );
+  });
+
+  it("otomatis mengunci lead temperature menjadi HOT saat diberi label Minta Sampel", async () => {
+    const mockTempSvc = {
+      markHotAndLockByLeadId: jest.fn().mockResolvedValue(undefined),
+    } as any;
+    const svcWithTemp = new CrmLeadService(mockPrisma, undefined, mockTempSvc);
+
+    mockPrisma.crmLead.findUnique.mockResolvedValueOnce({
+      id: "lead-smp-1",
+      phoneNumber: "62812111222",
+      labels: "[]",
+      customerProfile: null,
+      client: null,
+      assignedToUser: null,
+      sourceCode: null,
+      whatsappClick: null,
+      notes: [],
+    });
+    mockPrisma.crmLead.update.mockResolvedValue({
+      id: "lead-smp-1",
+      labels: JSON.stringify(["Minta Sampel"]),
+    });
+    mockPrisma.crmLeadLabelConfig = {
+      findFirst: jest.fn().mockResolvedValue({ id: "lbl-1", name: "Minta Sampel" }),
+    };
+
+    await svcWithTemp.updateLabels("lead-smp-1", ["Minta Sampel"]);
+
+    expect(mockTempSvc.markHotAndLockByLeadId).toHaveBeenCalledWith("lead-smp-1");
+  });
 });

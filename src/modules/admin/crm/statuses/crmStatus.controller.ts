@@ -70,4 +70,20 @@ export class CrmStatusController {
       next(error);
     }
   };
+
+  seedErpStages = async (_req: Request, res: Response, next: NextFunction): Promise<void> => {
+    try {
+      const result = await this.crmStatusService.seedErpStages();
+      res.status(200).json({
+        success: true,
+        message:
+          result.addedKeys.length > 0
+            ? `Stage ERP (${result.addedKeys.join(", ")}) berhasil ditambahkan`
+            : "Semua stage ERP default sudah tersedia",
+        data: result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
 }

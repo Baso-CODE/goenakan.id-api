@@ -2,6 +2,7 @@ import { injectable } from "tsyringe";
 
 import { ApiError } from "../../../utils/api-error";
 import { PrismaService } from "../../prisma/prisma.service";
+import { CrmPipelineSyncService } from "../crm/leads/crmPipelineSync.service";
 import {
   CompleteProductionDTO,
   CreateProductionDTO,
@@ -9,7 +10,10 @@ import {
 
 @injectable()
 export class ProductionService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly crmPipelineSync?: CrmPipelineSyncService,
+  ) {}
 
   // 1. MULAI PRODUKSI DENGAN VALIDASI TAHAP (STEP)
   async startProduction(data: CreateProductionDTO & { step: number }) {
@@ -60,9 +64,9 @@ export class ProductionService {
     }
 
     //  PERBAIKAN: Gunakan Prisma Transaction
-    return await this.prisma.$transaction(async (tx) => {
+    const newProduction = await this.prisma.$transaction(async (tx) => {
       // 1. Buat riwayat produksinya
-      const newProduction = await tx.productionTracker.create({
+      const created = await tx.productionTracker.create({
         data: {
           orderId: data.orderId,
           orderProductId: data.orderProductId,
@@ -81,8 +85,27 @@ export class ProductionService {
         data: { status: "PROCESSING" },
       });
 
-      return newProduction;
+      return created;
     });
+
+    this.prisma.order
+      .findUnique({
+        where: { id: data.orderId },
+        select: { clientId: true, orderNumber: true },
+      })
+      .then((order) => {
+        if (order?.clientId) {
+          return this.crmPipelineSync?.syncByClientId(
+            order.clientId,
+            `Produksi ${order.orderNumber || data.orderId} Tahap ${data.step} dimulai`,
+          );
+        }
+      })
+      .catch((err) =>
+        console.warn("[CRM Pipeline Sync - startProduction]", err?.message || err),
+      );
+
+    return newProduction;
   }
   // 2. SELESAI PRODUKSI
   async completeProduction(trackerId: string, data: CompleteProductionDTO) {
@@ -92,7 +115,7 @@ export class ProductionService {
 
     if (!tracker) throw new ApiError("Production record not found", 404);
 
-    return await this.prisma.productionTracker.update({
+    const updated = await this.prisma.productionTracker.update({
       where: { id: trackerId },
       data: {
         endDate: new Date(data.endDate),
@@ -102,5 +125,29 @@ export class ProductionService {
           : tracker.remarks,
       },
     });
+
+    if (updated.orderId) {
+      this.prisma.order
+        .findUnique({
+          where: { id: updated.orderId },
+          select: { clientId: true, orderNumber: true },
+        })
+        .then((order) => {
+          if (order?.clientId) {
+            return this.crmPipelineSync?.syncByClientId(
+              order.clientId,
+              `Produksi ${order.orderNumber || updated.orderId} Tahap ${updated.step} selesai`,
+            );
+          }
+        })
+        .catch((err) =>
+          console.warn(
+            "[CRM Pipeline Sync - completeProduction]",
+            err?.message || err,
+          ),
+        );
+    }
+
+    return updated;
   }
 }

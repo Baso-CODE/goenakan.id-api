@@ -361,4 +361,26 @@ export class OrderController {
       next(error);
     }
   };
+
+  setOrderTestFlag = async (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ) => {
+    try {
+      const { id } = req.params;
+      const isTest = Boolean(req.body?.isTest);
+      const data = await this.orderService.setOrderTestFlag(id, isTest);
+
+      res.status(200).json({
+        success: true,
+        message: isTest
+          ? "Order ditandai sebagai Order Uji"
+          : "Tanda Order Uji berhasil dilepas",
+        data,
+      });
+    } catch (error) {
+      next(error);
+    }
+  };
 }

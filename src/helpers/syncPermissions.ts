@@ -11,18 +11,13 @@ export async function syncPermissionsToDatabase(
       PERMISSION_ACTIONS.map((action) => `${action}_${module}`),
     );
 
-    await prisma.$transaction(
-      activePermissionNames.map((name) =>
-        prisma.permission.upsert({
-          where: { name },
-          update: {},
-          create: {
-            name,
-            description: createPermissionDescription(name),
-          },
-        }),
-      ),
-    );
+    await prisma.permission.createMany({
+      data: activePermissionNames.map((name) => ({
+        name,
+        description: createPermissionDescription(name),
+      })),
+      skipDuplicates: true,
+    });
 
     // console.log(`✅ ${activePermissionNames.length} permissions synchronized.`);
   } catch (error) {

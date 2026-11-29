@@ -78,6 +78,12 @@ export class AnalyticsRouter {
       "/quotations",
       this.analyticsController.getQuotationAnalytics,
     );
+
+    // MARKETING DASHBOARD
+    this.router.get(
+      "/marketing",
+      this.analyticsController.getMarketingAnalytics,
+    );
   };
 
   getRouter(): Router {

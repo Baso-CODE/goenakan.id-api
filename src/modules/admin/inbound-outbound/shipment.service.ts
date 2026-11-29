@@ -2,6 +2,7 @@ import { injectable } from "tsyringe";
 
 import { ApiError } from "../../../utils/api-error";
 import { PrismaService } from "../../prisma/prisma.service";
+import { CrmPipelineSyncService } from "../crm/leads/crmPipelineSync.service";
 import { CreateShipmentDTO } from "./dto/createShipment.dto";
 import {
   AddShipmentHistoryDTO,
@@ -10,7 +11,10 @@ import {
 
 @injectable()
 export class ShipmentService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly crmPipelineSync?: CrmPipelineSyncService,
+  ) {}
 
   // =================================================================
   // 1. CREATE SHIPMENT (Auto Start History di Origin + Sample Tracking)
@@ -65,7 +69,7 @@ export class ShipmentService {
     const custCode = order.client.custCode;
     const generatedDN = `DN_${sequence}_${custCode}_${romanMonth}_${year}`;
 
-    return await this.prisma.$transaction(async (tx) => {
+    const createdShipment = await this.prisma.$transaction(async (tx) => {
       // Wadah sementara untuk mencatat history sample
       const sampleHistoryData: any[] = [];
 
@@ -274,6 +278,19 @@ export class ShipmentService {
 
       return shipment;
     });
+
+    if (data.type === "OUTBOUND" && order.clientId) {
+      this.crmPipelineSync
+        ?.syncByClientId(
+          order.clientId,
+          `Pengiriman ${order.orderNumber || order.id} Step ${data.step} (${createdShipment.trackingNumber || "Resi dibuat"})`,
+        )
+        .catch((err) =>
+          console.warn("[CRM Pipeline Sync - createShipment]", err?.message || err),
+        );
+    }
+
+    return createdShipment;
   }
   // =================================================================
   // 2. ADD HISTORY / UPDATE STATUS (Multi-Step Logic & Sample Tracking)
@@ -306,7 +323,7 @@ export class ShipmentService {
 
     if (!shipment) throw new ApiError("Shipment not found", 404);
 
-    return await this.prisma.$transaction(async (tx) => {
+    const createdHistory = await this.prisma.$transaction(async (tx) => {
       // 1. Buat catatan riwayat baru di tabel shipment_history
       const history = await tx.shipmentHistory.create({
         data: {
@@ -479,6 +496,22 @@ export class ShipmentService {
 
       return history;
     });
+
+    if (shipment.type === "OUTBOUND" && shipment.order?.clientId) {
+      this.crmPipelineSync
+        ?.syncByClientId(
+          shipment.order.clientId,
+          `Update Pengiriman Order -> ${data.status}`,
+        )
+        .catch((err) =>
+          console.warn(
+            "[CRM Pipeline Sync - addShipmentHistory]",
+            err?.message || err,
+          ),
+        );
+    }
+
+    return createdHistory;
   }
 
   // =================================================================

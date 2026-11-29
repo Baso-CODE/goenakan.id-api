@@ -2,6 +2,8 @@
 import cron from "node-cron";
 import { container } from "tsyringe";
 import { CrmLeadService } from "../modules/admin/crm/leads/crmLead.service";
+import { LeadTemperatureService } from "../modules/admin/crm/leads/leadTemperature.service";
+import { MarketingAttributionSyncService } from "../modules/admin/crm/leads/marketingAttributionSync.service";
 import { OrderService } from "../modules/admin/order/order.service";
 
 export function initializeCronJobs() {
@@ -33,4 +35,25 @@ export function initializeCronJobs() {
       }
     }
   });
+
+  // Job harian jam 02:00 WIB: sinkronisasi atribusi order 90 hari + kurs harian + auto-COLD 7 hari
+  cron.schedule(
+    "0 2 * * *",
+    async () => {
+      try {
+        const attributionSync = container.resolve(MarketingAttributionSyncService);
+        const tempService = container.resolve(LeadTemperatureService);
+        const [attrRes, coldRes] = await Promise.all([
+          attributionSync.syncAttribution({ lookbackDays: 3 }),
+          tempService.applyAutoColdRule(),
+        ]);
+        console.log(
+          `📊 [MARKETING CRON] Attribution=${attrRes.processedOrders}/${attrRes.scannedOrders}, AutoCold=${coldRes.updated}/${coldRes.scanned}`,
+        );
+      } catch (err: any) {
+        console.warn(`⚠️ [MARKETING CRON WARNING]: ${err?.message || err}`);
+      }
+    },
+    { timezone: "Asia/Jakarta" },
+  );
 }

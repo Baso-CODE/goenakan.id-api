@@ -22,6 +22,15 @@ export class CreateFinanceCategoryDTO {
   @IsString()
   @IsOptional()
   description?: string;
+
+  @IsBoolean()
+  @IsOptional()
+  isMarketing?: boolean;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(80)
+  marketingPlatform?: string | null;
 }
 
 // === DTO UNTUK UPDATE ===
@@ -42,4 +51,13 @@ export class UpdateFinanceCategoryDTO {
   @IsBoolean({ message: "Status aktif harus berupa boolean (true/false)" })
   @IsOptional()
   isActive?: boolean;
+
+  @IsBoolean()
+  @IsOptional()
+  isMarketing?: boolean;
+
+  @IsString()
+  @IsOptional()
+  @MaxLength(80)
+  marketingPlatform?: string | null;
 }

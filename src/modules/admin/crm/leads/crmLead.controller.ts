@@ -44,6 +44,76 @@ export class CrmLeadController {
     }
   };
 
+  getPipelineBoard = async (req: Request, res: Response): Promise<void> => {
+    try {
+      const assignedTo = req.query.assignedTo as string | undefined;
+      const search = req.query.search as string | undefined;
+      const sourceCode = req.query.sourceCode as string | undefined;
+      const trafficSource = req.query.trafficSource as string | undefined;
+      const currentUserId = (req as any).user?.id || (req as any).session?.user?.id;
+
+      const data = await this.crmLeadService.getPipelineBoard({
+        assignedTo,
+        currentUserId,
+        search,
+        sourceCode,
+        trafficSource,
+      });
+
+      res.status(200).json({
+        success: true,
+        data,
+      });
+    } catch (error: any) {
+      res.status(error.statusCode || 500).json({
+        success: false,
+        message: error.message || "Gagal mengambil data pipeline board",
+      });
+    }
+  };
+
+  syncLeadPipeline = async (req: Request, res: Response): Promise<void> => {
+    try {
+      const { id } = req.params;
+      const currentUserId = (req as any).user?.id || (req as any).session?.user?.id;
+      const data = await this.crmLeadService.syncLeadPipeline(id, currentUserId);
+
+      res.status(200).json({
+        success: true,
+        message: data.updated
+          ? "Stage lead berhasil disinkronkan dari ERP"
+          : "Status lead sudah sesuai dengan kondisi ERP terkini",
+        data,
+      });
+    } catch (error: any) {
+      res.status(error.statusCode || 500).json({
+        success: false,
+        message: error.message || "Gagal menyinkronkan pipeline lead",
+      });
+    }
+  };
+
+  autoLinkClients = async (req: Request, res: Response): Promise<void> => {
+    try {
+      const currentUserId = (req as any).user?.id || (req as any).session?.user?.id;
+      const data = await this.crmLeadService.autoLinkClients(currentUserId);
+
+      res.status(200).json({
+        success: true,
+        message:
+          data.linked > 0
+            ? `${data.linked} lead berhasil ditautkan ke Client ERP (${data.syncedStages} stage diperbarui)`
+            : "Tidak ada lead baru yang cocok dengan data Client ERP",
+        data,
+      });
+    } catch (error: any) {
+      res.status(error.statusCode || 500).json({
+        success: false,
+        message: error.message || "Gagal menjalankan auto-link client ERP",
+      });
+    }
+  };
+
   getLeadById = async (req: Request, res: Response): Promise<void> => {
     try {
       const { id } = req.params;
@@ -101,9 +171,14 @@ export class CrmLeadController {
   linkCustomer = async (req: Request, res: Response): Promise<void> => {
     try {
       const { id } = req.params;
-      const { customerProfileId } = req.body as LinkCustomerDTO;
+      const { customerProfileId, clientId } = req.body as LinkCustomerDTO;
+      const currentUserId = (req as any).user?.id || (req as any).session?.user?.id;
 
-      const data = await this.crmLeadService.linkCustomer(id, customerProfileId);
+      const data = await this.crmLeadService.linkCustomer(
+        id,
+        { customerProfileId, clientId },
+        currentUserId,
+      );
 
       res.status(200).json({
         success: true,
@@ -434,6 +509,88 @@ export class CrmLeadController {
       res.status(error.statusCode || 500).json({
         success: false,
         message: error.message || "Gagal melakukan klasifikasi otomatis",
+      });
+    }
+  };
+
+  autoStageByKeywords = async (req: Request, res: Response): Promise<void> => {
+    try {
+      const currentUserId = (req as any).user?.id || (req as any).session?.user?.id;
+      const result = await this.crmLeadService.autoStageByKeywords(currentUserId);
+      res.status(200).json({
+        success: true,
+        message:
+          result.updated > 0
+            ? `Berhasil memindahkan ${result.updated} dari ${result.total} leads berdasarkan keyword stage`
+            : `Tidak ada lead yang cocok dengan keyword stage maju (${result.total} leads dipindai)`,
+        data: result,
+      });
+    } catch (error: any) {
+      res.status(error.statusCode || 500).json({
+        success: false,
+        message: error.message || "Gagal melakukan auto-stage berdasarkan keyword",
+      });
+    }
+  };
+
+  getMarketingOptions = async (_req: Request, res: Response): Promise<void> => {
+    try {
+      const data = await this.crmLeadService.getMarketingOptions();
+      res.status(200).json({ success: true, data });
+    } catch (error: any) {
+      res.status(error.statusCode || 500).json({
+        success: false,
+        message: error.message || "Gagal mengambil opsi marketing CRM",
+      });
+    }
+  };
+
+  getLeadCycles = async (req: Request, res: Response): Promise<void> => {
+    try {
+      const { id } = req.params;
+      const data = await this.crmLeadService.getLeadCycles(id);
+      res.status(200).json({ success: true, data });
+    } catch (error: any) {
+      res.status(error.statusCode || 500).json({
+        success: false,
+        message: error.message || "Gagal mengambil riwayat siklus lead",
+      });
+    }
+  };
+
+  updateMarketingDetails = async (req: Request, res: Response): Promise<void> => {
+    try {
+      const { id } = req.params;
+      const data = await this.crmLeadService.updateMarketingDetails(id, req.body || {});
+      res.status(200).json({
+        success: true,
+        message: "Data marketing & kualifikasi lead berhasil diperbarui",
+        data,
+      });
+    } catch (error: any) {
+      res.status(error.statusCode || 500).json({
+        success: false,
+        message: error.message || "Gagal memperbarui data marketing lead",
+      });
+    }
+  };
+
+  syncMarketingAttribution = async (req: Request, res: Response): Promise<void> => {
+    try {
+      const { lookbackDays, recomputeAll } = req.body || {};
+      const data = await this.crmLeadService.syncMarketingAttribution({
+        lookbackDays: lookbackDays ? Number(lookbackDays) : undefined,
+        recomputeAll: Boolean(recomputeAll),
+      });
+      res.status(200).json({
+        success: true,
+        message: `Sinkronisasi atribusi selesai (${data.processedOrders}/${data.scannedOrders} order, auto-cold ${data.autoColdUpdated} siklus)`,
+        data,
+      });
+    } catch (error: any) {
+      res.status(error.statusCode || 500).json({
+        success: false,
+        message: error.message || "Gagal menyinkronkan atribusi order marketing",
       });
     }
   };

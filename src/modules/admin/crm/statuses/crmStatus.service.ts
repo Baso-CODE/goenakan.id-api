@@ -1,6 +1,7 @@
 import { injectable, singleton } from "tsyringe";
 import { ApiError } from "../../../../utils/api-error";
 import { PrismaService } from "../../../prisma/prisma.service";
+import { normalizeKeywords } from "../helpers/stageKeywordMatcher";
 import { CreateCrmStatusDTO } from "./dto/createCrmStatus.dto";
 import { UpdateCrmStatusDTO } from "./dto/updateCrmStatus.dto";
 
@@ -27,6 +28,13 @@ export class CrmStatusService {
       .toUpperCase()
       .replace(/[^A-Z0-9]+/g, "_")
       .replace(/^_+|_+$/g, "");
+  }
+
+  private formatStatus<T extends { keywords?: unknown }>(status: T) {
+    return {
+      ...status,
+      keywords: normalizeKeywords(status.keywords),
+    };
   }
 
   /**
@@ -61,7 +69,7 @@ export class CrmStatusService {
       });
     }
 
-    return items;
+    return items.map((item) => this.formatStatus(item));
   }
 
   /**
@@ -86,8 +94,9 @@ export class CrmStatusService {
       _max: { orderIndex: true },
     });
     const nextOrder = (maxOrder._max.orderIndex || 0) + 1;
+    const keywords = normalizeKeywords(dto.keywords);
 
-    return await this.prisma.crmLeadStatusConfig.create({
+    const created = await this.prisma.crmLeadStatusConfig.create({
       data: {
         key,
         label: dto.label.trim(),
@@ -96,6 +105,7 @@ export class CrmStatusService {
         isDefault: !!dto.isDefault,
         isWon: !!dto.isWon,
         isLost: !!dto.isLost,
+        keywords,
       },
       include: {
         _count: {
@@ -103,6 +113,8 @@ export class CrmStatusService {
         },
       },
     });
+
+    return this.formatStatus(created);
   }
 
   /**
@@ -116,7 +128,7 @@ export class CrmStatusService {
       throw new ApiError("Konfigurasi status tidak ditemukan", 404);
     }
 
-    return await this.prisma.crmLeadStatusConfig.update({
+    const updated = await this.prisma.crmLeadStatusConfig.update({
       where: { id },
       data: {
         label: dto.label !== undefined ? dto.label.trim() : undefined,
@@ -125,6 +137,7 @@ export class CrmStatusService {
         isLost: dto.isLost !== undefined ? dto.isLost : undefined,
         isDefault: dto.isDefault !== undefined ? dto.isDefault : undefined,
         orderIndex: dto.orderIndex !== undefined ? dto.orderIndex : undefined,
+        keywords: dto.keywords !== undefined ? normalizeKeywords(dto.keywords) : undefined,
       },
       include: {
         _count: {
@@ -132,6 +145,8 @@ export class CrmStatusService {
         },
       },
     });
+
+    return this.formatStatus(updated);
   }
 
   /**
@@ -187,5 +202,61 @@ export class CrmStatusService {
     );
 
     return await this.getStatuses();
+  }
+
+  /**
+   * Menambahkan stage ERP default (IN_PRODUCTION & SHIPPED) jika belum ada
+   * tanpa mengubah atau menimpa status kustom yang sudah dikonfigurasi admin.
+   */
+  async seedErpStages() {
+    const current = await this.getStatuses();
+    const existingKeys = new Set(current.map((s) => s.key));
+
+    const erpStages = [
+      { key: "IN_PRODUCTION", label: "Dalam Produksi", color: "#0284c7", isDefault: false, isWon: false, isLost: false },
+      { key: "SHIPPED", label: "Dalam Pengiriman", color: "#4f46e5", isDefault: false, isWon: false, isLost: false },
+    ];
+
+    const missing = erpStages.filter((st) => !existingKeys.has(st.key));
+    if (missing.length === 0) {
+      return { addedKeys: [] as string[], statuses: current };
+    }
+
+    const addedKeys: string[] = [];
+    for (const stage of missing) {
+      await this.prisma.crmLeadStatusConfig.create({
+        data: {
+          ...stage,
+          orderIndex: current.length + addedKeys.length + 1,
+        },
+      });
+      addedKeys.push(stage.key);
+    }
+
+    // Sisipkan stage baru tepat sebelum LOST / CLOSED jika ada agar alur visual rapi
+    const refreshed = await this.prisma.crmLeadStatusConfig.findMany({
+      orderBy: { orderIndex: "asc" },
+    });
+    const inserted = refreshed.filter((s) => addedKeys.includes(s.key));
+    const others = refreshed.filter((s) => !addedKeys.includes(s.key));
+    const terminalIndex = others.findIndex((s) => s.isLost || s.key === "LOST" || s.key === "CLOSED");
+    const insertAt = terminalIndex >= 0 ? terminalIndex : others.length;
+    const ordered = [
+      ...others.slice(0, insertAt),
+      ...inserted,
+      ...others.slice(insertAt),
+    ];
+
+    await this.prisma.$transaction(
+      ordered.map((item, idx) =>
+        this.prisma.crmLeadStatusConfig.update({
+          where: { id: item.id },
+          data: { orderIndex: idx + 1 },
+        }),
+      ),
+    );
+
+    const statuses = await this.getStatuses();
+    return { addedKeys, statuses };
   }
 }

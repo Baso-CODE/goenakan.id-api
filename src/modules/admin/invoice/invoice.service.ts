@@ -10,6 +10,7 @@ import { buildGA4Purchase } from "../../tracking-outbox/ga4-purchase.helper";
 import { resolveDocumentSigner } from "../document-signer/document-signer.helper";
 import { OrderService } from "../order/order.service";
 import { ChangeInvoiceSignerDTO } from "./dto/changeInvoiceSigner.dto";
+import { CrmPipelineSyncService } from "../crm/leads/crmPipelineSync.service";
 import {
   CreateInvoiceDTO,
   InvoiceCategory,
@@ -23,6 +24,7 @@ export class InvoiceService {
     private readonly prisma: PrismaService,
     private readonly pagination: PaginationService,
     private readonly orderService: OrderService,
+    private readonly crmPipelineSync?: CrmPipelineSyncService,
   ) {}
 
   async createInvoice(userId: string, data: CreateInvoiceDTO) {
@@ -624,6 +626,18 @@ export class InvoiceService {
       } catch (error) {
         console.error("Gagal memeriksa PO client setelah pembayaran:", error);
       }
+    }
+
+    if (result.clientId) {
+      this.crmPipelineSync
+        ?.syncByClientId(
+          result.clientId,
+          `Invoice ${result.invoiceNumber || result.id} PAID`,
+          result.userId,
+        )
+        .catch((err) =>
+          console.warn("[CRM Pipeline Sync - payInvoice]", err?.message || err),
+        );
     }
 
     return result;
