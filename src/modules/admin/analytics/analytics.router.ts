@@ -79,7 +79,14 @@ export class AnalyticsRouter {
       this.analyticsController.getQuotationAnalytics,
     );
 
-    // MARKETING DASHBOARD
+    // TAB 6: SAMPLE ANALYTICS
+    this.router.get(
+      "/samples",
+      verifySuperAdmin,
+      this.analyticsController.getSampleAnalytics,
+    );
+
+    // TAB 7: MARKETING DASHBOARD
     this.router.get(
       "/marketing",
       this.analyticsController.getMarketingAnalytics,
