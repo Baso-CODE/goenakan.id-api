@@ -527,7 +527,21 @@ export class OrderService {
         const product = await this.prisma.product.findUnique({
           where: { id: item.productId },
           include: {
-            productVariants: true,
+            productVariants: {
+              include: {
+                attributeValues: true,
+              },
+            },
+            attributeValues: {
+              include: {
+                attributeValue: {
+                  select: {
+                    id: true,
+                    attributeId: true,
+                  },
+                },
+              },
+            },
           },
         });
 
@@ -539,8 +553,16 @@ export class OrderService {
         }
 
         const finalPrice = Number(item.price);
+
         const variantId =
-          typeof item.variantId === "string" ? item.variantId.trim() : "";
+          validateOrderProductVariant(
+            product,
+            item.selectedAttributes,
+            item.variantId,
+            {
+              requireComplete: true,
+            },
+          ) || "";
 
         // ==================================================
         // VALIDASI VARIAN YANG DIKIRIM

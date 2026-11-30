@@ -21,7 +21,11 @@ interface ProductForVariantValidation {
 export function validateOrderProductVariant(
   product: ProductForVariantValidation,
   selectedAttributes?: Record<string, unknown>,
-  requestedVariantId?: string,
+  requestedVariantId?: string | null,
+  options: {
+    requireComplete?: boolean;
+    allowMultipleExtras?: boolean;
+  } = {},
 ): string | undefined {
   const selections = selectedAttributes || {};
 
@@ -36,24 +40,6 @@ export function validateOrderProductVariant(
     ]),
   );
 
-  // Pastikan value berasal dari atribut
-  // dan produk yang sesuai.
-  for (const [attributeId, valueId] of Object.entries(selections)) {
-    if (
-      typeof valueId !== "string" ||
-      allowedValues.get(valueId) !== attributeId
-    ) {
-      throw new ApiError(
-        `Invalid attribute selection for product: ${product.name}`,
-        400,
-      );
-    }
-  }
-
-  if (variantId && !variants.some((variant) => variant.id === variantId)) {
-    throw new ApiError(`Invalid variant for product: ${product.name}`, 400);
-  }
-
   const variantValueIds = new Set(
     variants.flatMap((variant) =>
       variant.attributeValues.map((value) => value.attributeValueId),
@@ -66,15 +52,48 @@ export function validateOrderProductVariant(
       .map(({ attributeValue }) => attributeValue.attributeId),
   );
 
-  const selectedPhysicalValues = Object.entries(selections)
-    .filter(([attributeId]) => physicalAttributeIds.has(attributeId))
-    .map(([, valueId]) => valueId);
+  const selectedPhysicalValues: string[] = [];
 
-  // Pertahankan kompatibilitas manual order lama
-  // yang tidak mengirim pilihan atribut fisik.
-  // Form Admin baru tetap mewajibkan pemilihan
-  // varian jika produk memiliki variant matrix.
-  if (selectedPhysicalValues.length === 0) {
+  for (const [attributeId, rawValue] of Object.entries(selections)) {
+    const values = Array.isArray(rawValue) ? rawValue : [rawValue];
+
+    const isPhysical = physicalAttributeIds.has(attributeId);
+
+    if ((isPhysical || !options.allowMultipleExtras) && values.length > 1) {
+      throw new ApiError(
+        `Multiple values are not allowed for this attribute: ${product.name}`,
+        400,
+      );
+    }
+
+    for (const valueId of values) {
+      if (
+        typeof valueId !== "string" ||
+        allowedValues.get(valueId) !== attributeId
+      ) {
+        throw new ApiError(
+          `Invalid attribute selection for product: ${product.name}`,
+          400,
+        );
+      }
+    }
+
+    if (isPhysical && values.length === 1) {
+      selectedPhysicalValues.push(values[0] as string);
+    }
+  }
+
+  if (variantId && !variants.some((variant) => variant.id === variantId)) {
+    throw new ApiError(`Invalid variant for product: ${product.name}`, 400);
+  }
+
+  // Produk tanpa atribut pembentuk varian.
+  if (physicalAttributeIds.size === 0) {
+    return variantId;
+  }
+
+  // Kompatibilitas request Order lama.
+  if (!options.requireComplete && selectedPhysicalValues.length === 0) {
     return variantId;
   }
 
@@ -85,25 +104,25 @@ export function validateOrderProductVariant(
     );
   }
 
-  const matchingVariants = variants.filter((variant) => {
+  const matches = variants.filter((variant) => {
     const values = new Set(
       variant.attributeValues.map((value) => value.attributeValueId),
     );
 
     return (
       values.size === selectedPhysicalValues.length &&
-      selectedPhysicalValues.every((valueId) => values.has(valueId as string))
+      selectedPhysicalValues.every((id) => values.has(id))
     );
   });
 
-  if (matchingVariants.length !== 1) {
+  if (matches.length !== 1) {
     throw new ApiError(
       `Invalid or ambiguous variant combination for product: ${product.name}`,
       400,
     );
   }
 
-  const matchedVariant = matchingVariants[0];
+  const matchedVariant = matches[0];
 
   if (variantId && variantId !== matchedVariant.id) {
     throw new ApiError(
