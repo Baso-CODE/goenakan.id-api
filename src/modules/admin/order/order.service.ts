@@ -1,6 +1,6 @@
-import { resolveOrderSalesOwner } from "../sales-ownership/sales-ownership.helper";
 import * as ExcelJS from "exceljs";
 import { injectable } from "tsyringe";
+import { resolveOrderSalesOwner } from "../sales-ownership/sales-ownership.helper";
 
 import { InvoiceStatus, Prisma } from "@prisma/client";
 import { getErrorMessage } from "../../../middleware/getErrorMessage";
@@ -13,6 +13,7 @@ import { WhatsappNotificationService } from "../../whatsapp/notification/whatsap
 import { CrmPipelineSyncService } from "../crm/leads/crmPipelineSync.service";
 import { CreateOrderDTO } from "./dto/createOrder.dto";
 import { UpdateOrderDTO } from "./dto/upadateOrder.dto";
+import { validateOrderProductVariant } from "./order-variant.helper";
 
 export interface OrderExportQuery {
   startDate?: string;
@@ -108,8 +109,28 @@ export class OrderService {
       const product = await this.prisma.product.findUnique({
         where: { id: item.productId },
         include: {
-          productVariants: true,
-          priceTiers: { orderBy: { minQuantity: "desc" } },
+          productVariants: {
+            include: {
+              attributeValues: true,
+            },
+          },
+
+          attributeValues: {
+            include: {
+              attributeValue: {
+                select: {
+                  id: true,
+                  attributeId: true,
+                },
+              },
+            },
+          },
+
+          priceTiers: {
+            orderBy: {
+              minQuantity: "desc",
+            },
+          },
         },
       });
 
@@ -117,6 +138,11 @@ export class OrderService {
         throw new ApiError(`Product with ID ${item.productId} not found`, 404);
       }
 
+      const resolvedVariantId = validateOrderProductVariant(
+        product,
+        item.selectedAttributes,
+        item.variantId,
+      );
       // Cek apakah barang yang dipinjamkan adalah produk tipe SAMPLE
       // Jika ya, masukkan ke keranjang history. (orderId kita isi nanti setelah order di-create)
       if (isSampleOrder && product.isSample) {
@@ -142,14 +168,14 @@ export class OrderService {
 
         if (finalPrice === 0) {
           if (product.isCustom) {
-            if (!item.variantId) {
+            if (!resolvedVariantId) {
               throw new ApiError(
                 `Variant is required for custom product: ${product.name}`,
                 400,
               );
             }
             const variant = product.productVariants.find(
-              (v) => v.id === item.variantId,
+              (v) => v.id === resolvedVariantId,
             );
             if (!variant || !variant.price) {
               throw new ApiError(
@@ -192,8 +218,8 @@ export class OrderService {
         product: { connect: { id: item.productId } },
         quantity: item.quantity,
         unitPrice: finalPrice,
-        variant: item.variantId
-          ? { connect: { id: item.variantId } }
+        variant: resolvedVariantId
+          ? { connect: { id: resolvedVariantId } }
           : undefined,
         selectedAttributes: item.selectedAttributes
           ? item.selectedAttributes
@@ -384,7 +410,10 @@ export class OrderService {
           newOrder.createdById ?? undefined,
         )
         .catch((err) =>
-          console.warn("[CRM Pipeline Sync - createOrder]", err?.message || err),
+          console.warn(
+            "[CRM Pipeline Sync - createOrder]",
+            err?.message || err,
+          ),
         );
     }
 
@@ -734,7 +763,10 @@ export class OrderService {
           updatedOrder.updatedById ?? undefined,
         )
         .catch((err) =>
-          console.warn("[CRM Pipeline Sync - updateOrder]", err?.message || err),
+          console.warn(
+            "[CRM Pipeline Sync - updateOrder]",
+            err?.message || err,
+          ),
         );
     }
 
@@ -2517,7 +2549,10 @@ export class OrderService {
           userId,
         )
         .catch((err) =>
-          console.warn("[CRM Pipeline Sync - cancelOrder]", err?.message || err),
+          console.warn(
+            "[CRM Pipeline Sync - cancelOrder]",
+            err?.message || err,
+          ),
         );
     }
 
