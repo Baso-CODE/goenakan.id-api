@@ -3060,6 +3060,18 @@ export class ProductService {
               price: true,
               sku: true,
               stock: true,
+              priceTiers: {
+                select: {
+                  id: true,
+                  minQuantity: true,
+                  maxQuantity: true,
+                  price: true,
+                  freightMode: true,
+                },
+                orderBy: {
+                  minQuantity: "asc",
+                },
+              },
               attributeValues: {
                 select: {
                   attributeValue: {
@@ -3172,6 +3184,13 @@ export class ProductService {
             sku: variant.sku,
             price: Number(variant.price ?? 0),
             stock: variant.stock,
+            priceTiers: variant.priceTiers.map((tier) => ({
+              id: tier.id,
+              minQuantity: tier.minQuantity,
+              maxQuantity: tier.maxQuantity,
+              price: Number(tier.price),
+              freightMode: tier.freightMode,
+            })),
             combinationIds: variant.attributeValues.map(
               (item) => item.attributeValue.id,
             ),

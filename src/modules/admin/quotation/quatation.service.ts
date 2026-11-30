@@ -1,4 +1,3 @@
-import { resolveInitialSalesOwner } from "../sales-ownership/sales-ownership.helper";
 import { Prisma } from "@prisma/client";
 import { injectable } from "tsyringe";
 import { ApiError } from "../../../utils/api-error";
@@ -7,10 +6,12 @@ import { CloudinaryService } from "../../cloudinary/cloudinary.service";
 import { PaginationService } from "../../pagination/pagination.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { buildQuotationTrackingEvent } from "../../tracking-outbox/quotation-tracking.helper";
-import { resolveDocumentSigner } from "../document-signer/document-signer.helper";
-import { ChangeQuotationSignerDTO } from "./dto/changeQuotationSigner.dto";
 import { CrmPipelineSyncService } from "../crm/leads/crmPipelineSync.service";
 import { LeadTemperatureService } from "../crm/leads/leadTemperature.service";
+import { resolveDocumentSigner } from "../document-signer/document-signer.helper";
+import { validateOrderProductVariant } from "../order/order-variant.helper";
+import { resolveInitialSalesOwner } from "../sales-ownership/sales-ownership.helper";
+import { ChangeQuotationSignerDTO } from "./dto/changeQuotationSigner.dto";
 import { CreateFollowUpDTO } from "./dto/follow-up.dto";
 import { CreateQuotationDTO, UpdateQuotationDTO } from "./dto/quotation.dto";
 
@@ -391,7 +392,7 @@ export class QuotationService {
           ? item.productId.trim()
           : null;
 
-      const variantId =
+      let variantId =
         typeof item.variantId === "string" && item.variantId.trim() !== ""
           ? item.variantId.trim()
           : null;
@@ -413,10 +414,29 @@ export class QuotationService {
           select: {
             name: true,
             basePrice: true,
+
             attributeValues: {
               select: {
                 attributeValueId: true,
                 priceModifier: true,
+                attributeValue: {
+                  select: {
+                    id: true,
+                    attributeId: true,
+                  },
+                },
+              },
+            },
+
+            productVariants: {
+              select: {
+                id: true,
+                price: true,
+                attributeValues: {
+                  select: {
+                    attributeValueId: true,
+                  },
+                },
               },
             },
           },
@@ -428,11 +448,88 @@ export class QuotationService {
             404,
           );
         }
-
+        variantId =
+          validateOrderProductVariant(
+            productRecord,
+            item.selectedAttributes,
+            variantId,
+            {
+              requireComplete: true,
+              allowMultipleExtras: true,
+            },
+          ) ?? null;
         finalProductName = item.productName?.trim() || productRecord.name;
 
         // Harga dasar produk
-        finalUnitPrice = Number(productRecord.basePrice);
+
+        variantId =
+          validateOrderProductVariant(
+            productRecord,
+            item.selectedAttributes,
+            variantId,
+            {
+              requireComplete: true,
+              allowMultipleExtras: true,
+            },
+          ) ?? null;
+
+        finalProductName = item.productName?.trim() || productRecord.name;
+
+        // ==========================================
+        // 1. RESOLVE VARIANT
+        // ==========================================
+        const matchedVariant = productRecord.productVariants.find(
+          (variant) => variant.id === variantId,
+        );
+
+        const variantPrice = Number(matchedVariant?.price ?? 0);
+
+        const hasVariantPrice =
+          !!matchedVariant && Number.isFinite(variantPrice) && variantPrice > 0;
+
+        // ==========================================
+        // 2. USE VARIANT OR PRODUCT BASE PRICE
+        // ==========================================
+        finalUnitPrice = hasVariantPrice
+          ? variantPrice
+          : Number(productRecord.basePrice);
+
+        // ==========================================
+        // 3. SELECTED ATTRIBUTE VALUES
+        // ==========================================
+        const selectedValueIds = new Set(
+          Object.values(item.selectedAttributes || {})
+            .flat()
+            .filter(Boolean),
+        );
+
+        const variantValueIds = new Set(
+          matchedVariant?.attributeValues.map(
+            (attribute) => attribute.attributeValueId,
+          ) || [],
+        );
+
+        // ==========================================
+        // 4. ADD MODIFIERS ONLY ONCE
+        // ==========================================
+        for (const attribute of productRecord.attributeValues) {
+          if (!selectedValueIds.has(attribute.attributeValueId)) {
+            continue;
+          }
+
+          // Modifier fisik sudah termasuk
+          // dalam harga varian.
+          if (
+            hasVariantPrice &&
+            variantValueIds.has(attribute.attributeValueId)
+          ) {
+            continue;
+          }
+
+          finalUnitPrice += Number(attribute.priceModifier || 0);
+        }
+
+        finalUnitPrice = Math.max(0, finalUnitPrice);
 
         // ======================================
         // ATTRIBUTE PRICE MODIFIER
@@ -476,8 +573,6 @@ export class QuotationService {
               400,
             );
           }
-
-          finalUnitPrice += Number(variantRecord.price || 0);
         }
       }
 
@@ -668,7 +763,10 @@ export class QuotationService {
           newQuotation.userId ?? undefined,
         )
         .catch((err) =>
-          console.warn("[CRM Pipeline Sync - createQuotation]", err?.message || err),
+          console.warn(
+            "[CRM Pipeline Sync - createQuotation]",
+            err?.message || err,
+          ),
         );
       this.leadTemperature
         ?.markHotAndLockByClientId(newQuotation.clientId)
@@ -812,7 +910,7 @@ export class QuotationService {
             typeof item.productId === "string" && item.productId.trim() !== ""
               ? item.productId.trim()
               : null;
-          const variantId =
+          let variantId =
             typeof item.variantId === "string" && item.variantId.trim() !== ""
               ? item.variantId.trim()
               : null;
@@ -829,10 +927,29 @@ export class QuotationService {
               select: {
                 name: true,
                 basePrice: true,
+
                 attributeValues: {
                   select: {
                     attributeValueId: true,
                     priceModifier: true,
+                    attributeValue: {
+                      select: {
+                        id: true,
+                        attributeId: true,
+                      },
+                    },
+                  },
+                },
+
+                productVariants: {
+                  select: {
+                    id: true,
+                    price: true,
+                    attributeValues: {
+                      select: {
+                        attributeValueId: true,
+                      },
+                    },
                   },
                 },
               },
@@ -844,8 +961,88 @@ export class QuotationService {
               );
             }
 
+            variantId =
+              validateOrderProductVariant(
+                productRecord,
+                item.selectedAttributes,
+                variantId,
+                {
+                  requireComplete: true,
+                  allowMultipleExtras: true,
+                },
+              ) ?? null;
             finalProductName = item.productName?.trim() || productRecord.name;
-            finalUnitPrice = Number(productRecord.basePrice);
+
+            variantId =
+              validateOrderProductVariant(
+                productRecord,
+                item.selectedAttributes,
+                variantId,
+                {
+                  requireComplete: true,
+                  allowMultipleExtras: true,
+                },
+              ) ?? null;
+
+            finalProductName = item.productName?.trim() || productRecord.name;
+
+            // ==========================================
+            // 1. RESOLVE VARIANT
+            // ==========================================
+            const matchedVariant = productRecord.productVariants.find(
+              (variant) => variant.id === variantId,
+            );
+
+            const variantPrice = Number(matchedVariant?.price ?? 0);
+
+            const hasVariantPrice =
+              !!matchedVariant &&
+              Number.isFinite(variantPrice) &&
+              variantPrice > 0;
+
+            // ==========================================
+            // 2. USE VARIANT OR PRODUCT BASE PRICE
+            // ==========================================
+            finalUnitPrice = hasVariantPrice
+              ? variantPrice
+              : Number(productRecord.basePrice);
+
+            // ==========================================
+            // 3. SELECTED ATTRIBUTE VALUES
+            // ==========================================
+            const selectedValueIds = new Set(
+              Object.values(item.selectedAttributes || {})
+                .flat()
+                .filter(Boolean),
+            );
+
+            const variantValueIds = new Set(
+              matchedVariant?.attributeValues.map(
+                (attribute) => attribute.attributeValueId,
+              ) || [],
+            );
+
+            // ==========================================
+            // 4. ADD MODIFIERS ONLY ONCE
+            // ==========================================
+            for (const attribute of productRecord.attributeValues) {
+              if (!selectedValueIds.has(attribute.attributeValueId)) {
+                continue;
+              }
+
+              // Modifier fisik sudah termasuk
+              // dalam harga varian.
+              if (
+                hasVariantPrice &&
+                variantValueIds.has(attribute.attributeValueId)
+              ) {
+                continue;
+              }
+
+              finalUnitPrice += Number(attribute.priceModifier || 0);
+            }
+
+            finalUnitPrice = Math.max(0, finalUnitPrice);
 
             if (
               item.selectedAttributes &&
@@ -874,7 +1071,6 @@ export class QuotationService {
                   400,
                 );
               }
-              finalUnitPrice += Number(variantRecord.price || 0);
             }
           } else {
             // Produk manual: gunakan nama dan harga yang diisi Admin.
@@ -1103,7 +1299,10 @@ export class QuotationService {
           updatedQuotation.updatedById ?? updatedQuotation.userId ?? undefined,
         )
         .catch((err) =>
-          console.warn("[CRM Pipeline Sync - updateQuotation]", err?.message || err),
+          console.warn(
+            "[CRM Pipeline Sync - updateQuotation]",
+            err?.message || err,
+          ),
         );
       this.leadTemperature
         ?.markHotAndLockByClientId(updatedQuotation.clientId)
@@ -1203,7 +1402,10 @@ export class QuotationService {
           `Follow-Up Quotation ${quotationNumberForSync || quotationId} (${data.name})`,
         )
         .catch((err) =>
-          console.warn("[CRM Pipeline Sync - addFollowUp]", err?.message || err),
+          console.warn(
+            "[CRM Pipeline Sync - addFollowUp]",
+            err?.message || err,
+          ),
         );
     }
 
