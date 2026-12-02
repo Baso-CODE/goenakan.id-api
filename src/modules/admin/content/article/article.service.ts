@@ -6,6 +6,10 @@ import { SlugService } from "../../../../utils/genereateSlug";
 import { CloudinaryService } from "../../../cloudinary/cloudinary.service";
 import { PaginationService } from "../../../pagination/pagination.service";
 import { PrismaService } from "../../../prisma/prisma.service";
+import {
+  buildProductTrackingFields,
+  firstTrackingVariantQuery,
+} from "../../product/master-product/product-tracking.helper";
 import { CreateArticleDTO, UpdateArticleDTO } from "./dto/article.dto";
 
 @injectable()
@@ -842,22 +846,52 @@ export class ArticleService {
             name: "asc",
           },
         },
+
         relatedProducts: {
           include: {
             product: {
               select: {
                 id: true,
                 name: true,
+                name_en: true,
                 slug: true,
+                sku: true,
                 basePrice: true,
+
+                category: {
+                  select: {
+                    name_en: true,
+                  },
+                },
+
+                itemCategory: {
+                  select: {
+                    name: true,
+                  },
+                },
+
+                productVariants: firstTrackingVariantQuery,
+
+                priceTiers: {
+                  select: {
+                    id: true,
+                    minQuantity: true,
+                    price: true,
+                    freightMode: true,
+                  },
+                },
+
                 images: {
-                  where: { isFeatured: true },
+                  where: {
+                    isFeatured: true,
+                  },
                   take: 1,
                 },
               },
             },
           },
         },
+
         seo: true,
       },
     });
@@ -903,6 +937,20 @@ export class ArticleService {
 
     return {
       ...article,
+      relatedProducts: article.relatedProducts.map((entry) => ({
+        ...entry,
+
+        product: {
+          id: entry.product.id,
+          name: entry.product.name,
+          name_en: entry.product.name_en,
+          slug: entry.product.slug,
+          basePrice: entry.product.basePrice,
+          images: entry.product.images,
+
+          ...buildProductTrackingFields(entry.product),
+        },
+      })),
       relevantArticles,
       prevArticle: prevArticle
         ? {

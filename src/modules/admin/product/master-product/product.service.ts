@@ -18,7 +18,12 @@ import {
   UpdateProductVariantFiles,
   UpdateProductVariantsDTO,
 } from "./dto/updateVariantsProduct.dto";
-
+import {
+  buildProductTrackingFields,
+  firstTrackingVariantQuery,
+  resolveProductTrackingPriceIdr,
+  trackingVariantOrderBy,
+} from "./product-tracking.helper";
 export interface ProductExportQuery {
   startDate?: string;
   endDate?: string;
@@ -4087,13 +4092,25 @@ export class ProductService {
           category: true,
           itemCategory: true,
           itemName: true,
-          // ✨ UBAH 1: Memprioritaskan gambar dengan isFeatured = true
+
+          productVariants: firstTrackingVariantQuery,
+
           images: {
             take: 1,
             orderBy: [{ isFeatured: "desc" }, { sortOrder: "asc" }],
           },
-          orderProducts: { select: { quantity: true } },
-          priceTiers: { orderBy: { minQuantity: "asc" } },
+
+          orderProducts: {
+            select: {
+              quantity: true,
+            },
+          },
+
+          priceTiers: {
+            orderBy: {
+              minQuantity: "asc",
+            },
+          },
         },
       }),
       this.prisma.appSetting.findFirst(),
@@ -4169,6 +4186,7 @@ export class ProductService {
 
       return {
         id: product.id,
+        ...buildProductTrackingFields(product),
         name: productName,
         image: imageUrl,
 
@@ -4185,7 +4203,7 @@ export class ProductService {
         isCustom: product.isCustom,
         categoryId: product.categoryId,
         categoryName: categoryName,
-        itemCategoryName: product.itemCategory?.name || null,
+        // itemCategoryName: product.itemCategory?.name || null,
         itemNameString: product.itemName?.name || null,
         slug: product.slug,
       };
@@ -4224,6 +4242,9 @@ export class ProductService {
 
       const productInclude = {
         category: true,
+        itemCategory: true,
+
+        productVariants: firstTrackingVariantQuery,
         images: {
           take: 1,
           orderBy: [
@@ -4378,6 +4399,7 @@ export class ProductService {
 
         return {
           id: product.id,
+          ...buildProductTrackingFields(product),
           name: productName,
           slug: product.slug,
           image: imageUrl,
@@ -4433,6 +4455,7 @@ export class ProductService {
           },
           videos: { orderBy: { sortOrder: "asc" } },
           productVariants: {
+            orderBy: trackingVariantOrderBy,
             include: {
               images: { orderBy: { isFeatured: "desc" } },
               priceTiers: { orderBy: { minQuantity: "asc" } },
@@ -4591,31 +4614,8 @@ export class ProductService {
               ? a.attributePosition - b.attributePosition
               : a.valuePosition - b.valuePosition,
           );
-        // Harga tracking GTM dalam IDR, tanpa konversi mata uang.
-        const variantTiersIdr = v.priceTiers
-          .filter((tier) => !tier.freightMode || tier.freightMode === "SEA")
-          .sort((a, b) => a.minQuantity - b.minQuantity);
+        const trackingPriceIdr = resolveProductTrackingPriceIdr(product, v);
 
-        const productTiersIdr = product.priceTiers
-          .filter((tier) => !tier.freightMode || tier.freightMode === "SEA")
-          .sort((a, b) => a.minQuantity - b.minQuantity);
-
-        const productBasePriceIdr = Number(product.basePrice);
-        const variantBasePriceIdr =
-          v.price != null ? Number(v.price) : productBasePriceIdr;
-
-        const variantFirstTierIdr = variantTiersIdr[0];
-        const productFirstTierIdr = productTiersIdr[0];
-
-        const trackingPriceIdr = variantFirstTierIdr
-          ? Number(variantFirstTierIdr.price)
-          : productFirstTierIdr
-            ? Math.max(
-                0,
-                Number(productFirstTierIdr.price) +
-                  (variantBasePriceIdr - productBasePriceIdr),
-              )
-            : variantBasePriceIdr;
         const rawVariantPrice = v.price ? Number(v.price) : null;
         const convertedVariantPrice =
           rawVariantPrice !== null
@@ -4840,20 +4840,7 @@ export class ProductService {
       // GTM / GA4 TRACKING PRICE - ORIGINAL IDR
       // ==========================================
 
-      // Gunakan harga tier SEA dengan minimum quantity
-      // terkecil. Harga berasal langsung dari database IDR.
-
-      const productTiersTrackingIdr = product.priceTiers
-        .filter((tier) => !tier.freightMode || tier.freightMode === "SEA")
-        .sort((a, b) => a.minQuantity - b.minQuantity);
-
-      const firstProductTierIdr = productTiersTrackingIdr[0];
-
-      const basePriceTrackingIdr = Number(product.basePrice);
-
-      const trackingBasePriceIdr = firstProductTierIdr
-        ? Number(firstProductTierIdr.price)
-        : basePriceTrackingIdr;
+      const trackingBasePriceIdr = resolveProductTrackingPriceIdr(product);
 
       return {
         id: product.id,
@@ -4951,6 +4938,10 @@ export class ProductService {
           take: 10,
           orderBy: { createdAt: "desc" },
           include: {
+            category: true,
+            itemCategory: true,
+
+            productVariants: firstTrackingVariantQuery,
             images: {
               take: 1,
               orderBy: [{ isFeatured: "desc" }, { sortOrder: "asc" }],
@@ -5067,6 +5058,8 @@ export class ProductService {
 
         return {
           id: product.id,
+          ...buildProductTrackingFields(product),
+
           name: productName,
           slug: product.slug,
           image: imageUrl,
@@ -5131,6 +5124,7 @@ export class ProductService {
           label: finalCategoryName,
           value: c.slug,
           id: c.id,
+          name_en: c.name_en,
           itemCategories: c.itemCategories.map((ic) => ({
             label: ic.name,
             value: ic.slug,
