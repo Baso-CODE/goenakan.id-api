@@ -14,6 +14,11 @@ import { resolveInitialSalesOwner } from "../sales-ownership/sales-ownership.hel
 import { ChangeQuotationSignerDTO } from "./dto/changeQuotationSigner.dto";
 import { CreateFollowUpDTO } from "./dto/follow-up.dto";
 import { CreateQuotationDTO, UpdateQuotationDTO } from "./dto/quotation.dto";
+import {
+  calculateQuotationCatalogUnitPrice,
+  quotationProductSelect,
+  resolveQuotationUnitPrice,
+} from "./quotation-pricing.helper";
 
 @injectable()
 export class QuotationService {
@@ -411,35 +416,7 @@ export class QuotationService {
           where: {
             id: productId,
           },
-          select: {
-            name: true,
-            basePrice: true,
-
-            attributeValues: {
-              select: {
-                attributeValueId: true,
-                priceModifier: true,
-                attributeValue: {
-                  select: {
-                    id: true,
-                    attributeId: true,
-                  },
-                },
-              },
-            },
-
-            productVariants: {
-              select: {
-                id: true,
-                price: true,
-                attributeValues: {
-                  select: {
-                    attributeValueId: true,
-                  },
-                },
-              },
-            },
-          },
+          select: quotationProductSelect,
         });
 
         if (!productRecord) {
@@ -448,19 +425,6 @@ export class QuotationService {
             404,
           );
         }
-        variantId =
-          validateOrderProductVariant(
-            productRecord,
-            item.selectedAttributes,
-            variantId,
-            {
-              requireComplete: true,
-              allowMultipleExtras: true,
-            },
-          ) ?? null;
-        finalProductName = item.productName?.trim() || productRecord.name;
-
-        // Harga dasar produk
 
         variantId =
           validateOrderProductVariant(
@@ -475,105 +439,12 @@ export class QuotationService {
 
         finalProductName = item.productName?.trim() || productRecord.name;
 
-        // ==========================================
-        // 1. RESOLVE VARIANT
-        // ==========================================
-        const matchedVariant = productRecord.productVariants.find(
-          (variant) => variant.id === variantId,
+        finalUnitPrice = calculateQuotationCatalogUnitPrice(
+          productRecord,
+          variantId,
+          item.selectedAttributes || {},
+          mainQty,
         );
-
-        const variantPrice = Number(matchedVariant?.price ?? 0);
-
-        const hasVariantPrice =
-          !!matchedVariant && Number.isFinite(variantPrice) && variantPrice > 0;
-
-        // ==========================================
-        // 2. USE VARIANT OR PRODUCT BASE PRICE
-        // ==========================================
-        finalUnitPrice = hasVariantPrice
-          ? variantPrice
-          : Number(productRecord.basePrice);
-
-        // ==========================================
-        // 3. SELECTED ATTRIBUTE VALUES
-        // ==========================================
-        const selectedValueIds = new Set(
-          Object.values(item.selectedAttributes || {})
-            .flat()
-            .filter(Boolean),
-        );
-
-        const variantValueIds = new Set(
-          matchedVariant?.attributeValues.map(
-            (attribute) => attribute.attributeValueId,
-          ) || [],
-        );
-
-        // ==========================================
-        // 4. ADD MODIFIERS ONLY ONCE
-        // ==========================================
-        for (const attribute of productRecord.attributeValues) {
-          if (!selectedValueIds.has(attribute.attributeValueId)) {
-            continue;
-          }
-
-          // Modifier fisik sudah termasuk
-          // dalam harga varian.
-          if (
-            hasVariantPrice &&
-            variantValueIds.has(attribute.attributeValueId)
-          ) {
-            continue;
-          }
-
-          finalUnitPrice += Number(attribute.priceModifier || 0);
-        }
-
-        finalUnitPrice = Math.max(0, finalUnitPrice);
-
-        // ======================================
-        // ATTRIBUTE PRICE MODIFIER
-        // ======================================
-
-        if (
-          item.selectedAttributes &&
-          typeof item.selectedAttributes === "object"
-        ) {
-          const allSelectedValIds = Object.values(item.selectedAttributes)
-            .flat()
-            .filter(Boolean) as string[];
-
-          if (allSelectedValIds.length > 0) {
-            for (const attribute of productRecord.attributeValues) {
-              if (allSelectedValIds.includes(attribute.attributeValueId)) {
-                finalUnitPrice += Number(attribute.priceModifier || 0);
-              }
-            }
-          }
-        }
-
-        // ======================================
-        // VARIANT PRICE
-        // ======================================
-
-        if (variantId) {
-          const variantRecord = await this.prisma.productVariant.findFirst({
-            where: {
-              id: variantId,
-              productId,
-            },
-            select: {
-              price: true,
-            },
-          });
-
-          if (!variantRecord) {
-            throw new ApiError(
-              `Varian item ke-${i + 1} tidak ditemukan atau bukan milik produk tersebut.`,
-              400,
-            );
-          }
-        }
       }
 
       // ==========================================
@@ -612,10 +483,6 @@ export class QuotationService {
       // ==========================================
       // 6. HITUNG TOTAL ITEM
       // ==========================================
-
-      const lineTotal = mainQty * finalUnitPrice - itemDiscount;
-
-      subTotal += Math.max(0, lineTotal);
 
       // ==========================================
       // 7. SIAPKAN TIERS
@@ -670,7 +537,22 @@ export class QuotationService {
       // ==========================================
       // 8. SIMPAN DATA ITEM
       // ==========================================
+      // Tentukan harga akhir berdasarkan tier penawaran.
+      finalUnitPrice = resolveQuotationUnitPrice(
+        tiersToCreate,
+        mainQty,
+        finalUnitPrice,
+        isManualProduct,
+      );
 
+      // Hitung subtotal setelah harga akhir ditentukan.
+      const lineTotal = mainQty * finalUnitPrice - itemDiscount;
+
+      if (!Number.isFinite(lineTotal)) {
+        throw new ApiError(`Subtotal item ke-${i + 1} tidak valid.`, 400);
+      }
+
+      subTotal += Math.max(0, lineTotal);
       itemsToCreate.push({
         // Produk database memiliki ID.
         // Produk manual disimpan dengan null.
@@ -680,7 +562,9 @@ export class QuotationService {
         description: item.description || null,
         quantity: mainQty,
         unitPrice: finalUnitPrice,
-        selectedAttributes: item.selectedAttributes ?? Prisma.JsonNull,
+        selectedAttributes: isManualProduct
+          ? Prisma.JsonNull
+          : (item.selectedAttributes ?? Prisma.JsonNull),
         customization: item.customization ?? Prisma.JsonNull,
         discount: itemDiscount,
         remarks: item.remarks || null,
@@ -920,40 +804,13 @@ export class QuotationService {
           let finalProductName = "";
 
           if (!isManualProduct) {
-            // Produk katalog: harga dan modifikasi atribut dari DB,
-            // konsisten dengan createQuotation().
             const productRecord = await tx.product.findUnique({
-              where: { id: productId },
-              select: {
-                name: true,
-                basePrice: true,
-
-                attributeValues: {
-                  select: {
-                    attributeValueId: true,
-                    priceModifier: true,
-                    attributeValue: {
-                      select: {
-                        id: true,
-                        attributeId: true,
-                      },
-                    },
-                  },
-                },
-
-                productVariants: {
-                  select: {
-                    id: true,
-                    price: true,
-                    attributeValues: {
-                      select: {
-                        attributeValueId: true,
-                      },
-                    },
-                  },
-                },
+              where: {
+                id: productId,
               },
+              select: quotationProductSelect,
             });
+
             if (!productRecord) {
               throw new ApiError(
                 `Produk dengan ID ${productId} tidak ditemukan.`,
@@ -971,107 +828,15 @@ export class QuotationService {
                   allowMultipleExtras: true,
                 },
               ) ?? null;
-            finalProductName = item.productName?.trim() || productRecord.name;
-
-            variantId =
-              validateOrderProductVariant(
-                productRecord,
-                item.selectedAttributes,
-                variantId,
-                {
-                  requireComplete: true,
-                  allowMultipleExtras: true,
-                },
-              ) ?? null;
 
             finalProductName = item.productName?.trim() || productRecord.name;
 
-            // ==========================================
-            // 1. RESOLVE VARIANT
-            // ==========================================
-            const matchedVariant = productRecord.productVariants.find(
-              (variant) => variant.id === variantId,
+            finalUnitPrice = calculateQuotationCatalogUnitPrice(
+              productRecord,
+              variantId,
+              item.selectedAttributes || {},
+              mainQty,
             );
-
-            const variantPrice = Number(matchedVariant?.price ?? 0);
-
-            const hasVariantPrice =
-              !!matchedVariant &&
-              Number.isFinite(variantPrice) &&
-              variantPrice > 0;
-
-            // ==========================================
-            // 2. USE VARIANT OR PRODUCT BASE PRICE
-            // ==========================================
-            finalUnitPrice = hasVariantPrice
-              ? variantPrice
-              : Number(productRecord.basePrice);
-
-            // ==========================================
-            // 3. SELECTED ATTRIBUTE VALUES
-            // ==========================================
-            const selectedValueIds = new Set(
-              Object.values(item.selectedAttributes || {})
-                .flat()
-                .filter(Boolean),
-            );
-
-            const variantValueIds = new Set(
-              matchedVariant?.attributeValues.map(
-                (attribute) => attribute.attributeValueId,
-              ) || [],
-            );
-
-            // ==========================================
-            // 4. ADD MODIFIERS ONLY ONCE
-            // ==========================================
-            for (const attribute of productRecord.attributeValues) {
-              if (!selectedValueIds.has(attribute.attributeValueId)) {
-                continue;
-              }
-
-              // Modifier fisik sudah termasuk
-              // dalam harga varian.
-              if (
-                hasVariantPrice &&
-                variantValueIds.has(attribute.attributeValueId)
-              ) {
-                continue;
-              }
-
-              finalUnitPrice += Number(attribute.priceModifier || 0);
-            }
-
-            finalUnitPrice = Math.max(0, finalUnitPrice);
-
-            if (
-              item.selectedAttributes &&
-              typeof item.selectedAttributes === "object" &&
-              !Array.isArray(item.selectedAttributes)
-            ) {
-              const selectedValueIds = Object.values(item.selectedAttributes)
-                .flat()
-                .filter(Boolean) as string[];
-
-              for (const attribute of productRecord.attributeValues) {
-                if (selectedValueIds.includes(attribute.attributeValueId)) {
-                  finalUnitPrice += Number(attribute.priceModifier || 0);
-                }
-              }
-            }
-
-            if (variantId) {
-              const variantRecord = await tx.productVariant.findFirst({
-                where: { id: variantId, productId },
-                select: { price: true },
-              });
-              if (!variantRecord) {
-                throw new ApiError(
-                  `Varian item ke-${itemNo} tidak ditemukan atau bukan milik produk tersebut.`,
-                  400,
-                );
-              }
-            }
           } else {
             // Produk manual: gunakan nama dan harga yang diisi Admin.
             finalProductName =
@@ -1141,27 +906,12 @@ export class QuotationService {
           // MANUAL_QUOTATION_TIER_PRICING_V1
           // Harga tier manual adalah sumber kebenaran saat Qty berada
           // dalam rentang yang ditawarkan. Produk katalog tidak diubah.
-          if (isManualProduct) {
-            const pricedTiers = tiersToCreate
-              .filter((tier) => Number(tier.unitPrice) > 0)
-              .sort((a, b) => a.minQuantity - b.minQuantity);
-
-            if (pricedTiers.length > 0) {
-              const matchedTier = pricedTiers.find(
-                (tier) =>
-                  mainQty >= tier.minQuantity &&
-                  (tier.maxQuantity === null || mainQty <= tier.maxQuantity),
-              );
-
-              if (!matchedTier) {
-                throw new ApiError(
-                  `Item ke-${itemNo}: Quantity ${mainQty} di luar rentang harga tier. Minimum ${pricedTiers[0].minQuantity} pcs.`,
-                  400,
-                );
-              }
-              finalUnitPrice = Number(matchedTier.unitPrice);
-            }
-          }
+          finalUnitPrice = resolveQuotationUnitPrice(
+            tiersToCreate,
+            mainQty,
+            finalUnitPrice,
+            isManualProduct,
+          );
 
           const lineTotal = mainQty * finalUnitPrice - itemDiscount;
           if (!Number.isFinite(lineTotal)) {

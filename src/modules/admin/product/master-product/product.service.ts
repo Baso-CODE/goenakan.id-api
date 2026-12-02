@@ -3024,6 +3024,7 @@ export class ProductService {
               minQuantity: true,
               maxQuantity: true,
               price: true,
+              freightMode: true,
             },
             orderBy: { minQuantity: "asc" },
           },
@@ -3176,6 +3177,7 @@ export class ProductService {
             minQuantity: tier.minQuantity,
             maxQuantity: tier.maxQuantity,
             price: Number(tier.price),
+            freightMode: tier.freightMode,
           })),
           availableAttributes: sortedAttributes,
           productVariants: product.productVariants.map((variant) => ({
