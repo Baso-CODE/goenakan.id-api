@@ -636,11 +636,6 @@ export class ProductController {
         }
       }
 
-      console.log(
-        "🔍 [DEBUG DETAIL PRODUCT] Target Currency Result:",
-        targetCurrency,
-      );
-
       const product = await this.productService.getProductBySlugPublic(
         slug,
         targetCurrency,
