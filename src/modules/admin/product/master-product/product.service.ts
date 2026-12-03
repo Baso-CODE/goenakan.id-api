@@ -4478,7 +4478,7 @@ export class ProductService {
         !product.isActive ||
         (product.category && !product.category.isActive)
       ) {
-        throw new Error("Product not found");
+        throw new ApiError("Product not found", 404);
       }
       // If materialType is inactive, don't expose it to client
       if (product.materialType && !product.materialType.isActive) {
