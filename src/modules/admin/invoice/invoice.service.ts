@@ -7,10 +7,11 @@ import { PaginationService } from "../../pagination/pagination.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { hasExistingGA4Purchase } from "../../tracking-outbox/ga4-purchase-idempotency.helper";
 import { buildGA4Purchase } from "../../tracking-outbox/ga4-purchase.helper";
+import { enqueueWhatsappPurchase } from "../../tracking-outbox/whatsapp-purchase.helper";
+import { CrmPipelineSyncService } from "../crm/leads/crmPipelineSync.service";
 import { resolveDocumentSigner } from "../document-signer/document-signer.helper";
 import { OrderService } from "../order/order.service";
 import { ChangeInvoiceSignerDTO } from "./dto/changeInvoiceSigner.dto";
-import { CrmPipelineSyncService } from "../crm/leads/crmPipelineSync.service";
 import {
   CreateInvoiceDTO,
   InvoiceCategory,
@@ -600,6 +601,25 @@ export class InvoiceService {
               }
             }
           }
+        }
+
+        // ==========================================
+        // 7. GA4 PURCHASE - WHATSAPP ORDER
+        // ==========================================
+        if (
+          order &&
+          !isWebsiteOrder &&
+          !previousPaidInvoice &&
+          !order.webOrderId &&
+          order.purchaseChannel?.slug === "whatsapp"
+        ) {
+          await enqueueWhatsappPurchase(tx, {
+            orderId: order.id,
+
+            invoiceId: invoice.id,
+
+            paidAt: paidDate,
+          });
         }
 
         // ==========================================
