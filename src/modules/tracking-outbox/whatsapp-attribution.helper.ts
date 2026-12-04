@@ -39,7 +39,7 @@ export async function resolveCrmWhatsappAttribution(
   // siklus terbaru tidak memiliki GA client ID.
   const cycle = await tx.crmLeadCycle.findFirst({
     where: {
-      clientId,
+      OR: [{ clientId }, { lead: { clientId } }],
       openedAt: {
         gte: getAttributionCutoff(referenceDate),
         lte: referenceDate,
