@@ -1,6 +1,6 @@
+import { resolve } from "node:path";
 import nodemailer from "nodemailer";
 import { injectable } from "tsyringe";
-
 interface ConfirmationEmailInput {
   email: string;
   locale: "id" | "en";
@@ -82,10 +82,18 @@ export class NewsletterMailService {
 
     await transporter.sendMail({
       from: `"Goenakan Indonesia" <${from}>`,
-
       to: email,
       subject,
 
+      attachments: [
+        {
+          filename: "goenakan-logo.png",
+          path: resolve(__dirname, "../../mail/templates/goenakan-logo.png"),
+          cid: "goenakan-logo",
+          contentType: "image/png",
+          contentDisposition: "inline",
+        },
+      ],
       text: [
         heading,
         message,
@@ -102,13 +110,16 @@ export class NewsletterMailService {
               <tr>
                 <td align="center" style="padding:32px 16px;">
                   <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="max-width:560px;background:#ffffff;border:1px solid #e7e5e4;">
-                    <tr>
-                      <td style="padding:28px 32px;border-bottom:1px solid #e7e5e4;">
-                        <p style="margin:0;font-size:20px;letter-spacing:2px;font-weight:bold;">
-                          GOENAKAN
-                        </p>
-                      </td>
-                    </tr>
+                  <tr>
+  <td style="padding:28px 32px;border-bottom:1px solid #e7e5e4;">
+    <img
+      src="cid:goenakan-logo"
+      alt="Goenakan Indonesia"
+      width="200"
+      style="display:block;width:200px;max-width:100%;height:auto;border:0;outline:none;text-decoration:none;"
+    />
+  </td>
+</tr>
                     <tr>
                       <td style="padding:36px 32px;">
                         <h1 style="font-family:Georgia,serif;font-size:28px;font-weight:normal;line-height:1.3;margin:0 0 20px;">
