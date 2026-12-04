@@ -252,6 +252,7 @@ model User {
   salesOrders      Order[]     @relation("OrderSalesUser")
 
   salesQuotations Quotation[] @relation("QuotationSalesUser")
+
   @@map("users")
 }
 
@@ -317,9 +318,9 @@ model CustomerProfile {
   department  String?
 
   // Alamat & Data Tambahan
-  avatarUrl String?
-  addresses CustomerAddress[]
-  carts     Cart[]
+  avatarUrl     String?
+  addresses     CustomerAddress[]
+  carts         Cart[]
   orders        WebOrder[]
   crmLeads      CrmLead[]
   crmLeadCycles CrmLeadCycle[]
@@ -1258,55 +1259,55 @@ model SalesBank {
 // ===============================================
 
 model Order {
-  id                   String                 @id @default(uuid())
-  orderNumber          String?                @unique
+  id                   String                     @id @default(uuid())
+  orderNumber          String?                    @unique
   dateOrder            DateTime
   salesCategory        SalesCategory
   clientPoNumber       String?
-  remark               String?                @db.Text
-  currencyCode         String                 @default("IDR")
-  currency             Currency               @relation(fields: [currencyCode], references: [code])
+  remark               String?                    @db.Text
+  currencyCode         String                     @default("IDR")
+  currency             Currency                   @relation(fields: [currencyCode], references: [code])
   referenceQuotationId String?
-  referenceQuotation   Quotation?             @relation("OrderSourcedFromQuotation", fields: [referenceQuotationId], references: [id])
+  referenceQuotation   Quotation?                 @relation("OrderSourcedFromQuotation", fields: [referenceQuotationId], references: [id])
   referenceSampleId    String?
-  referenceSample      Order?                 @relation("SampleToSalesOrder", fields: [referenceSampleId], references: [id])
-  resultingOrders      Order[]                @relation("SampleToSalesOrder")
+  referenceSample      Order?                     @relation("SampleToSalesOrder", fields: [referenceSampleId], references: [id])
+  resultingOrders      Order[]                    @relation("SampleToSalesOrder")
   clientId             String
-  shippingAddress      String                 @db.Text
+  shippingAddress      String                     @db.Text
   totalAmount          Decimal
-  status               OrderStatus            @default(PENDING)
-  webOrderId           String?                @unique
-  webOrder             WebOrder?              @relation(fields: [webOrderId], references: [id])
-  createdAt            DateTime               @default(now())
-  updatedAt            DateTime               @updatedAt
+  status               OrderStatus                @default(PENDING)
+  webOrderId           String?                    @unique
+  webOrder             WebOrder?                  @relation(fields: [webOrderId], references: [id])
+  createdAt            DateTime                   @default(now())
+  updatedAt            DateTime                   @updatedAt
   clientB2BPICId       String?
-  pic                  ClientB2BPIC?          @relation(fields: [clientB2BPICId], references: [id])
+  pic                  ClientB2BPIC?              @relation(fields: [clientB2BPICId], references: [id])
   purchaseChannelId    String?
-  purchaseChannel      PurchaseChannel?       @relation(fields: [purchaseChannelId], references: [id])
-  client               Client                 @relation(fields: [clientId], references: [id])
+  purchaseChannel      PurchaseChannel?           @relation(fields: [purchaseChannelId], references: [id])
+  client               Client                     @relation(fields: [clientId], references: [id])
   createdById          String?
-  createdBy            User?                  @relation("OrderCreatedBy", fields: [createdById], references: [id])
+  createdBy            User?                      @relation("OrderCreatedBy", fields: [createdById], references: [id])
   updatedById          String?
-  updatedBy            User?                  @relation("OrderUpdatedBy", fields: [updatedById], references: [id])
+  updatedBy            User?                      @relation("OrderUpdatedBy", fields: [updatedById], references: [id])
   products             OrderProduct[]
   cashflows            Cashflow[]
   productionTrackers   ProductionTracker[]
   shipments            Shipment[]
   invoices             Invoice[]
   deliveryNotes        DeliveryNote[]
-  quotations           Quotation[]            @relation("OrderQuotations")
+  quotations           Quotation[]                @relation("OrderQuotations")
   cashflowSummary      CashflowSummary[]
   sampleFollowUps      OrderSampleFollowUp[]
   purchaseOrderItems   PurchaseOrderItem[]
   sampleHistories      SampleProductHistory[]
   warrantyDays         Int?
   warranties           OrderWarranty[]
-  user                 User?                  @relation(fields: [userId], references: [id])
+  user                 User?                      @relation(fields: [userId], references: [id])
   userId               String?
-  sales                Sales?                 @relation(fields: [salesId], references: [id])
+  sales                Sales?                     @relation(fields: [salesId], references: [id])
   salesId              String?
   whatsappMessages     WhatsappMessage[]
-  replacementOrders    ReplacementOrder[]     @relation("OrderToReplacement")
+  replacementOrders    ReplacementOrder[]         @relation("OrderToReplacement")
   clientPurchaseOrder  ClientPurchaseOrder?
   whatsappClicks       WhatsappClick[]
   isTest               Boolean                    @default(false)
@@ -1823,7 +1824,7 @@ model Quotation {
   signerSignatureUrl String? @db.Text
 
   salesUserId String?
-  salesUser User? @relation("QuotationSalesUser", fields: [salesUserId], references: [id], onDelete: SetNull)
+  salesUser   User?   @relation("QuotationSalesUser", fields: [salesUserId], references: [id], onDelete: SetNull)
 
   @@index([salesUserId])
   @@index([signerUserId])
@@ -2209,17 +2210,17 @@ model AppSetting {
 }
 
 model FinanceCategory {
-  id           String               @id @default(uuid())
-  name         String               @unique
-  slug         String               @unique
-  type         TransactionType
-  description  String?
+  id                String               @id @default(uuid())
+  name              String               @unique
+  slug              String               @unique
+  type              TransactionType
+  description       String?
   isActive          Boolean              @default(true)
   isMarketing       Boolean              @default(false)
   marketingPlatform String?              @db.VarChar(80)
   createdAt         DateTime             @default(now())
-  updatedAt    DateTime             @updatedAt
-  transactions FinanceTransaction[]
+  updatedAt         DateTime             @updatedAt
+  transactions      FinanceTransaction[]
 
   @@map("finance_categories")
 }
@@ -3004,33 +3005,33 @@ model CrmLead {
   whatsappClickId String?
   whatsappClick   WhatsappClick? @relation(fields: [whatsappClickId], references: [id], onDelete: SetNull)
 
-  status        String               @default("NEW")
-  statusConfig  CrmLeadStatusConfig? @relation(fields: [status], references: [key])
-  lastMessage   String?              @db.Text
-  lastMessageAt DateTime?
-  unreadCount           Int                 @default(0)
-  labels                String?             @db.Text
+  status                String               @default("NEW")
+  statusConfig          CrmLeadStatusConfig? @relation(fields: [status], references: [key])
+  lastMessage           String?              @db.Text
+  lastMessageAt         DateTime?
+  unreadCount           Int                  @default(0)
+  labels                String?              @db.Text
   activeCycleId         String?
   activity              CrmActivityType?
-  channelGroup          CrmChannelGroup     @default(NO_SOURCE)
-  platform              String?             @db.VarChar(80)
-  sourceBadgeLabel      String?             @db.VarChar(80)
-  sourceBadgeColor      String?             @db.VarChar(20)
-  isAutoAttributed      Boolean             @default(false)
-  utmCampaign           String?             @db.VarChar(255)
-  ctwaClid              String?             @db.VarChar(255)
-  ctwaSourceId          String?             @db.VarChar(255)
-  sourceNotes           String?             @db.Text
-  countryCode           String?             @db.VarChar(10)
+  channelGroup          CrmChannelGroup      @default(NO_SOURCE)
+  platform              String?              @db.VarChar(80)
+  sourceBadgeLabel      String?              @db.VarChar(80)
+  sourceBadgeColor      String?              @db.VarChar(20)
+  isAutoAttributed      Boolean              @default(false)
+  utmCampaign           String?              @db.VarChar(255)
+  ctwaClid              String?              @db.VarChar(255)
+  ctwaSourceId          String?              @db.VarChar(255)
+  sourceNotes           String?              @db.Text
+  countryCode           String?              @db.VarChar(10)
   temperature           CrmLeadTemperature?
-  temperatureLocked     Boolean             @default(false)
+  temperatureLocked     Boolean              @default(false)
   temperatureUpdatedAt  DateTime?
-  lostReason            String?             @db.VarChar(80)
-  lostReasonNote        String?             @db.Text
+  lostReason            String?              @db.VarChar(80)
+  lostReasonNote        String?              @db.Text
   productCategoryIds    Json?
   lastCustomerMessageAt DateTime?
-  createdAt             DateTime            @default(now())
-  updatedAt             DateTime            @updatedAt
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
 
   notes  CrmLeadNote[]
   cycles CrmLeadCycle[]
@@ -3043,30 +3044,30 @@ model CrmLead {
 }
 
 model CrmLeadCycle {
-  id                String              @id @default(uuid())
-  leadId            String
-  lead              CrmLead             @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  id     String  @id @default(uuid())
+  leadId String
+  lead   CrmLead @relation(fields: [leadId], references: [id], onDelete: Cascade)
 
   whatsappClickId   String?
-  whatsappClick     WhatsappClick?      @relation(fields: [whatsappClickId], references: [id], onDelete: SetNull)
+  whatsappClick     WhatsappClick?   @relation(fields: [whatsappClickId], references: [id], onDelete: SetNull)
   sourceCodeId      String?
-  sourceCode        CrmCustomCode?      @relation(fields: [sourceCodeId], references: [id], onDelete: SetNull)
+  sourceCode        CrmCustomCode?   @relation(fields: [sourceCodeId], references: [id], onDelete: SetNull)
   clientId          String?
-  client            Client?             @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  client            Client?          @relation(fields: [clientId], references: [id], onDelete: SetNull)
   customerProfileId String?
-  customerProfile   CustomerProfile?    @relation(fields: [customerProfileId], references: [id], onDelete: SetNull)
+  customerProfile   CustomerProfile? @relation(fields: [customerProfileId], references: [id], onDelete: SetNull)
 
-  activity          CrmActivityType?
-  channelGroup      CrmChannelGroup     @default(NO_SOURCE)
-  platform          String?             @db.VarChar(80)
-  sourceBadgeLabel  String?             @db.VarChar(80)
-  sourceBadgeColor  String?             @db.VarChar(20)
-  isAutoAttributed  Boolean             @default(false)
-  utmCampaign       String?             @db.VarChar(255)
-  ctwaClid          String?             @db.VarChar(255)
-  ctwaSourceId      String?             @db.VarChar(255)
-  sourceNotes       String?             @db.Text
-  websitePagePath   String?             @db.VarChar(1000)
+  activity         CrmActivityType?
+  channelGroup     CrmChannelGroup  @default(NO_SOURCE)
+  platform         String?          @db.VarChar(80)
+  sourceBadgeLabel String?          @db.VarChar(80)
+  sourceBadgeColor String?          @db.VarChar(20)
+  isAutoAttributed Boolean          @default(false)
+  utmCampaign      String?          @db.VarChar(255)
+  ctwaClid         String?          @db.VarChar(255)
+  ctwaSourceId     String?          @db.VarChar(255)
+  sourceNotes      String?          @db.Text
+  websitePagePath  String?          @db.VarChar(1000)
 
   temperature          CrmLeadTemperature?
   temperatureLocked    Boolean             @default(false)
@@ -3075,17 +3076,17 @@ model CrmLeadCycle {
   lostReasonNote       String?             @db.Text
   productCategoryIds   Json?
 
-  openedAt              DateTime            @default(now())
+  openedAt              DateTime  @default(now())
   lastCustomerMessageAt DateTime?
-  lastActivityAt        DateTime            @default(now())
+  lastActivityAt        DateTime  @default(now())
   closedAt              DateTime?
-  finalStatus           String              @default("NEW")
-  isClosed              Boolean             @default(false)
+  finalStatus           String    @default("NEW")
+  isClosed              Boolean   @default(false)
 
-  orderAttributions     MarketingOrderAttribution[]
+  orderAttributions MarketingOrderAttribution[]
 
-  createdAt             DateTime            @default(now())
-  updatedAt             DateTime            @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([leadId, openedAt])
   @@index([clientId, openedAt])
@@ -3109,33 +3110,33 @@ model DailyExchangeRate {
 }
 
 model MarketingOrderAttribution {
-  id                 String              @id @default(uuid())
-  orderId            String              @unique
-  order              Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  clientId           String
-  attributedCycleId  String?
-  attributedCycle    CrmLeadCycle?       @relation(fields: [attributedCycleId], references: [id], onDelete: SetNull)
+  id                String        @id @default(uuid())
+  orderId           String        @unique
+  order             Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  clientId          String
+  attributedCycleId String?
+  attributedCycle   CrmLeadCycle? @relation(fields: [attributedCycleId], references: [id], onDelete: SetNull)
 
   firstPaidInvoiceId Int
   firstPaidAt        DateTime
-  paidDateKey        String              @db.VarChar(10)
+  paidDateKey        String   @db.VarChar(10)
   orderDate          DateTime
-  currencyCode       String              @db.VarChar(10)
-  originalAmount     Decimal             @db.Decimal(18, 2)
-  exchangeRateToIdr  Decimal             @db.Decimal(18, 6)
-  revenueIdr         Decimal             @db.Decimal(18, 2)
-  isRepeatCustomer   Boolean             @default(false)
+  currencyCode       String   @db.VarChar(10)
+  originalAmount     Decimal  @db.Decimal(18, 2)
+  exchangeRateToIdr  Decimal  @db.Decimal(18, 6)
+  revenueIdr         Decimal  @db.Decimal(18, 2)
+  isRepeatCustomer   Boolean  @default(false)
   daysFromLeadToPaid Int?
 
-  activity           CrmActivityType?
-  channelGroup       CrmChannelGroup     @default(NO_SOURCE)
-  platform           String?             @db.VarChar(80)
-  utmCampaign        String?             @db.VarChar(255)
-  leadTemperature    CrmLeadTemperature?
-  countryCode        String?             @db.VarChar(10)
+  activity        CrmActivityType?
+  channelGroup    CrmChannelGroup     @default(NO_SOURCE)
+  platform        String?             @db.VarChar(80)
+  utmCampaign     String?             @db.VarChar(255)
+  leadTemperature CrmLeadTemperature?
+  countryCode     String?             @db.VarChar(10)
 
-  createdAt          DateTime            @default(now())
-  updatedAt          DateTime            @updatedAt
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([paidDateKey])
   @@index([attributedCycleId])
@@ -3187,4 +3188,118 @@ model SalesOwnershipAudit {
 
   @@index([documentType, documentId, changedAt])
   @@map("sales_ownership_audits")
+}
+
+enum NewsletterSubscriberStatus {
+  PENDING
+  SUBSCRIBED
+  UNSUBSCRIBED
+  BOUNCED
+}
+
+model NewsletterSubscriber {
+  id     String                     @id @default(uuid())
+  email  String                     @unique @db.VarChar(254)
+  locale String                     @default("id") @db.VarChar(10)
+  status NewsletterSubscriberStatus @default(PENDING)
+
+  source String @default("WEBSITE") @db.VarChar(50)
+
+  consentAt      DateTime
+  consentVersion String   @db.VarChar(50)
+
+  confirmationTokenHash String?   @unique @db.VarChar(64)
+  confirmationExpiresAt DateTime?
+  confirmationSentAt    DateTime?
+
+  unsubscribeTokenHash String? @unique @db.VarChar(64)
+
+  subscribedAt   DateTime?
+  unsubscribedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, createdAt])
+  @@index([locale])
+  @@map("newsletter_subscribers")
+}
+
+model NewsletterCampaign {
+  id          String   @id @default(uuid())
+  name        String   @db.VarChar(120)
+  subject     String   @db.VarChar(180)
+  preheader   String   @default("") @db.VarChar(200)
+  body        String   @db.Text
+  ctaLabel    String   @default("") @db.VarChar(80)
+  ctaUrl      String   @default("") @db.VarChar(1000)
+  locale      String   @default("id") @db.VarChar(10)
+  status      String   @default("DRAFT") @db.VarChar(30)
+  version     Int      @default(1)
+  createdById String   @db.VarChar(191)
+  updatedById String   @db.VarChar(191)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  scheduledAt DateTime?
+  startedAt   DateTime?
+  finishedAt  DateTime?
+  cancelledAt DateTime?
+
+  recipients NewsletterCampaignRecipient[]
+
+  @@index([status, scheduledAt])
+  @@index([status, updatedAt])
+  @@index([locale])
+  @@map("newsletter_campaigns")
+}
+
+model NewsletterCampaignRecipient {
+  id         String             @id @default(uuid())
+  campaignId String
+  campaign   NewsletterCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+
+  subscriberId   String
+  subscriptionAt DateTime
+
+  status String @default("PENDING") @db.VarChar(30)
+
+  attemptCount  Int       @default(0)
+  nextAttemptAt DateTime  @default(now())
+  claimedAt     DateTime?
+  acceptedAt    DateTime?
+
+  lastError              String?   @db.VarChar(80)
+  trackingTokenHash      String?   @unique @db.VarChar(64)
+  firstOpenedAt          DateTime?
+  firstClickedAt         DateTime?
+  oneClickUnsubscribedAt DateTime?
+  smtpMessageId          String?   @db.VarChar(255)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([campaignId, subscriberId])
+  @@index([campaignId, status])
+  @@index([status, nextAttemptAt])
+  @@map("newsletter_campaign_recipients")
+}
+
+model NewsletterTemplate {
+  id          String   @id @default(uuid())
+  name        String   @db.VarChar(120)
+  subject     String   @db.VarChar(180)
+  preheader   String   @default("") @db.VarChar(200)
+  body        String   @db.Text
+  ctaLabel    String   @default("") @db.VarChar(80)
+  ctaUrl      String   @default("") @db.VarChar(1000)
+  locale      String   @default("id") @db.VarChar(10)
+  version     Int      @default(1)
+  createdById String   @db.VarChar(191)
+  updatedById String   @db.VarChar(191)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([locale, updatedAt])
+  @@map("newsletter_templates")
 }

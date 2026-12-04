@@ -5,6 +5,7 @@ export const PERMISSION_MODULES = [
   "cashflow",
   "client",
   "contact_message",
+
   "currency",
   "department",
   "finance",
@@ -13,6 +14,12 @@ export const PERMISSION_MODULES = [
   "invoice_note",
   "shipment_note_category",
   "order",
+
+  "newsletter_subscriber",
+  "newsletter_campaign",
+  "newsletter_template",
+  "newsletter_delivery",
+  "newsletter_one_click",
 
   // Product
   "product",

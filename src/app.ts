@@ -51,6 +51,8 @@ import { VendorRouter } from "./modules/admin/vendor/vendo-master/vendor.router"
 import { PrismaService } from "./modules/prisma/prisma.service";
 import { CustomerAddressRouter } from "./modules/web-clients/address/customer-address.router";
 
+import swaggerUi from "swagger-ui-express";
+import { swaggerDocument } from "./docs/swagger";
 import { syncPermissionsToDatabase } from "./helpers/syncPermissions";
 import { ArticleRouter } from "./modules/admin/content/article/article.router";
 import { ArticleBannerRouter } from "./modules/admin/content/article/banner-article/articleBanner.router";
@@ -68,30 +70,33 @@ import { PolicyRouter } from "./modules/admin/content/policy/policy.router";
 import { PortfolioRouter } from "./modules/admin/content/portfolio/portfolio.router";
 import { AppSettingRouter } from "./modules/admin/content/setting/setting.router";
 import { SuccessStoryRouter } from "./modules/admin/content/success-story/successStory.router";
+import { CrmAttributionRuleRouter } from "./modules/admin/crm/attribution-rules/crmAttributionRule.router";
+import { CustomCodeRouter } from "./modules/admin/crm/custom-codes/customCode.router";
+import { CrmLabelRouter } from "./modules/admin/crm/labels/crmLabel.router";
+import { CrmLeadRouter } from "./modules/admin/crm/leads/crmLead.router";
+import { CrmNotificationRouter } from "./modules/admin/crm/notifications/crmNotification.router";
+import { CrmSettingRouter } from "./modules/admin/crm/settings/crmSetting.router";
+import { CrmStatusRouter } from "./modules/admin/crm/statuses/crmStatus.router";
+import { CrmTemplateRouter } from "./modules/admin/crm/templates/crmTemplate.router";
+import { NewsletterCampaignRouter } from "./modules/admin/newsletter-campaign/newsletter-campaign.router";
+import { NewsletterDeliveryRouter } from "./modules/admin/newsletter-delivery/newsletter-delivery.router";
+import { NewsletterAdminRouter } from "./modules/admin/newsletter/newsletter-admin.router";
 import { AdminNotificationRouter } from "./modules/admin/notifications/notification.router";
 import { ProductUrlApprovalRouter } from "./modules/admin/product/product-url-approval/product-url-approval.router";
 import { SampleHistoryRouter } from "./modules/admin/sampleHistory/sampleHistory.router";
+import { NewsletterOneClickRouter } from "./modules/newsletter-delivery/one-click.router";
 import { SeoSitemapRouter } from "./modules/seo/seo-sitemap.router";
 import { UploadRouter } from "./modules/upload/upload.router";
 import { AuthWebClientRouter } from "./modules/web-clients/auth-client/auth-client.router";
 import { CartRouter } from "./modules/web-clients/cart/cart.router";
 import { CustomerProfileRouter } from "./modules/web-clients/customer-profile/customer-profile.router";
+import { NewsletterRouter } from "./modules/web-clients/newsletter/newsletter.router";
 import { TrackingRouter } from "./modules/web-clients/tracking/tracking.router";
 import { WebOrderRouter } from "./modules/web-clients/web-order/web-order.router";
 import { WhatsappCronService } from "./modules/whatsapp/notification/whatsapp-cron.service";
 import { WhatsappRouter } from "./modules/whatsapp/whatsapp.routes";
 import { WhatsappService } from "./modules/whatsapp/whatsapp.service";
 import { WilayahRouter } from "./modules/wilayah/wilayah.router";
-import { CustomCodeRouter } from "./modules/admin/crm/custom-codes/customCode.router";
-import { CrmLeadRouter } from "./modules/admin/crm/leads/crmLead.router";
-import { CrmSettingRouter } from "./modules/admin/crm/settings/crmSetting.router";
-import { CrmStatusRouter } from "./modules/admin/crm/statuses/crmStatus.router";
-import { CrmLabelRouter } from "./modules/admin/crm/labels/crmLabel.router";
-import { CrmTemplateRouter } from "./modules/admin/crm/templates/crmTemplate.router";
-import { CrmNotificationRouter } from "./modules/admin/crm/notifications/crmNotification.router";
-import { CrmAttributionRuleRouter } from "./modules/admin/crm/attribution-rules/crmAttributionRule.router";
-import swaggerUi from "swagger-ui-express";
-import { swaggerDocument } from "./docs/swagger";
 import { initializeCronJobs } from "./utils/cron";
 export default class App {
   public app;
@@ -210,14 +215,30 @@ export default class App {
     const crmLabelRouter = container.resolve(CrmLabelRouter);
     const crmTemplateRouter = container.resolve(CrmTemplateRouter);
     const crmNotificationRouter = container.resolve(CrmNotificationRouter);
-    const crmAttributionRuleRouter = container.resolve(CrmAttributionRuleRouter);
-
+    const crmAttributionRuleRouter = container.resolve(
+      CrmAttributionRuleRouter,
+    );
+    const newsletterRouter = container.resolve(NewsletterRouter);
+    const newsletterAdminRouter = container.resolve(NewsletterAdminRouter);
+    const newsletterCampaignRouter = container.resolve(
+      NewsletterCampaignRouter,
+    );
+    const newsletterDeliveryRouter = container.resolve(
+      NewsletterDeliveryRouter,
+    );
+    const newsletterOneClickRouter = container.resolve(
+      NewsletterOneClickRouter,
+    );
     this.app.get("/", (_, res) => {
       res.send("Welcome");
     });
 
     // Swagger Documentation UI & OpenAPI Spec
-    this.app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerDocument));
+    this.app.use(
+      "/api-docs",
+      swaggerUi.serve,
+      swaggerUi.setup(swaggerDocument),
+    );
     this.app.get("/api-docs.json", (_, res) => {
       res.setHeader("Content-Type", "application/json");
       res.send(swaggerDocument);
@@ -312,7 +333,15 @@ export default class App {
     this.app.use("/crm/labels", crmLabelRouter.getRouter());
     this.app.use("/crm/templates", crmTemplateRouter.getRouter());
     this.app.use("/crm/notifications", crmNotificationRouter.getRouter());
-    this.app.use("/crm/attribution-rules", crmAttributionRuleRouter.getRouter());
+    this.app.use(
+      "/crm/attribution-rules",
+      crmAttributionRuleRouter.getRouter(),
+    );
+    this.app.use("/newsletter", newsletterRouter.getRouter());
+    this.app.use("/admin/newsletter", newsletterAdminRouter.getRouter());
+    this.app.use("/admin/newsletter", newsletterCampaignRouter.getRouter());
+    this.app.use("/admin/newsletter", newsletterDeliveryRouter.getRouter());
+    this.app.use("/newsletter", newsletterOneClickRouter.getRouter());
   }
   private handleError(): void {
     this.app.use(errorMiddleware);
