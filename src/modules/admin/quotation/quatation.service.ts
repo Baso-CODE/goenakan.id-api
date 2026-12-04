@@ -6,6 +6,11 @@ import { CloudinaryService } from "../../cloudinary/cloudinary.service";
 import { PaginationService } from "../../pagination/pagination.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { buildQuotationTrackingEvent } from "../../tracking-outbox/quotation-tracking.helper";
+import {
+  getAttributionCutoff,
+  hasValidGAClientId,
+  resolveCrmWhatsappAttribution,
+} from "../../tracking-outbox/whatsapp-attribution.helper";
 import { CrmPipelineSyncService } from "../crm/leads/crmPipelineSync.service";
 import { LeadTemperatureService } from "../crm/leads/leadTemperature.service";
 import { resolveDocumentSigner } from "../document-signer/document-signer.helper";
@@ -1568,53 +1573,175 @@ export class QuotationService {
     tx: Prisma.TransactionClient,
     quotationId: string,
     status: "SENT" | "ACCEPTED",
-  ) {
+  ): Promise<void> {
+    // ==========================================
+    // 1. GET QUOTATION
+    // ==========================================
     const quotation = await tx.quotation.findUnique({
-      where: { id: quotationId },
+      where: {
+        id: quotationId,
+      },
+
       select: {
         id: true,
         quotationNumber: true,
-        whatsappClicks: {
-          orderBy: { createdAt: "asc" },
-          take: 1,
-          select: {
-            attribution: true,
-          },
-        },
+        clientId: true,
+        createdAt: true,
+        firstSentAt: true,
+        firstAcceptedAt: true,
+        currencyCode: true,
+        totalAmount: true,
       },
     });
 
-    if (!quotation) return;
-
-    const attribution = quotation.whatsappClicks[0]?.attribution ?? null;
-
-    const event = buildQuotationTrackingEvent({
-      quotationId: quotation.id,
-      quotationNumber: quotation.quotationNumber ?? quotation.id,
-      status,
-      attribution,
-      timestamp: new Date(),
-    });
-
-    if (!event) {
-      console.warn(
-        `[GA4 QUOTATION SKIPPED] ${quotationId}: attribution tidak valid`,
-      );
+    if (!quotation) {
       return;
     }
 
-    await tx.trackingOutbox.createMany({
-      data: [
-        {
-          ...event,
-          status: "PENDING",
-          retryCount: 0,
-          maxRetries: 5,
-          nextRetryAt: new Date(),
+    if (quotation.currencyCode !== "IDR") {
+      console.info(`[GA4 QUOTATION SKIPPED] ${quotationId}: non-IDR`);
+
+      return;
+    }
+
+    const value = Number(quotation.totalAmount);
+
+    if (!Number.isFinite(value) || value < 0) {
+      return;
+    }
+
+    // ==========================================
+    // 2. RESOLVE CRM ATTRIBUTION
+    // ==========================================
+    const crmAttribution = await resolveCrmWhatsappAttribution(
+      tx,
+      quotation.clientId,
+      quotation.createdAt,
+    );
+
+    let attribution: Prisma.JsonValue | null =
+      crmAttribution?.attribution ?? null;
+
+    // Kompatibilitas dengan fitur Kode WA lama.
+    // Fallback hanya jika tidak ada CRM lead cycle.
+    // Jika cycle terbaru ada tetapi attribution
+    // tidak valid, jangan mengambil sumber lama.
+    if (!crmAttribution) {
+      const directClick = await tx.whatsappClick.findFirst({
+        where: {
+          quotationId: quotation.id,
+
+          createdAt: {
+            gte: getAttributionCutoff(quotation.createdAt),
+
+            lte: quotation.createdAt,
+          },
         },
-      ],
+
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+
+        select: {
+          attribution: true,
+        },
+      });
+
+      attribution = directClick?.attribution ?? null;
+    }
+
+    if (!hasValidGAClientId(attribution)) {
+      console.info(
+        `[GA4 QUOTATION SKIPPED] ${quotationId}: attribution tidak valid`,
+      );
+
+      return;
+    }
+
+    // ==========================================
+    // 3. RESOLVE EVENT MILESTONES
+    // ==========================================
+    const milestones: Array<{
+      status: "SENT" | "ACCEPTED";
+      timestamp: Date;
+    }> = [];
+
+    if (status === "SENT" && quotation.firstSentAt) {
+      const acceptedBeforeSent =
+        quotation.firstAcceptedAt !== null &&
+        quotation.firstAcceptedAt.getTime() < quotation.firstSentAt.getTime();
+
+      if (!acceptedBeforeSent) {
+        milestones.push({
+          status: "SENT",
+          timestamp: quotation.firstSentAt,
+        });
+      }
+    }
+
+    if (status === "ACCEPTED" && quotation.firstAcceptedAt) {
+      const acceptedWithoutSent =
+        !quotation.firstSentAt ||
+        quotation.firstAcceptedAt.getTime() < quotation.firstSentAt.getTime();
+
+      // Quotation langsung ACCEPTED:
+      // tetap kirim qualify_lead sekali.
+      if (acceptedWithoutSent) {
+        milestones.push({
+          status: "SENT",
+          timestamp: quotation.firstAcceptedAt,
+        });
+      }
+
+      milestones.push({
+        status: "ACCEPTED",
+        timestamp: quotation.firstAcceptedAt,
+      });
+    }
+
+    // ==========================================
+    // 4. BUILD GA4 EVENTS
+    // ==========================================
+    const events = milestones.flatMap((milestone) => {
+      const event = buildQuotationTrackingEvent({
+        quotationId: quotation.id,
+
+        quotationNumber: quotation.quotationNumber ?? quotation.id,
+
+        status: milestone.status,
+        timestamp: milestone.timestamp,
+
+        attribution,
+        value,
+        currency: quotation.currencyCode,
+      });
+
+      return event ? [event] : [];
+    });
+
+    if (events.length === 0) {
+      return;
+    }
+
+    // ==========================================
+    // 5. INSERT TRACKING OUTBOX
+    // ==========================================
+    const inserted = await tx.trackingOutbox.createMany({
+      data: events.map((event) => ({
+        ...event,
+
+        status: "PENDING",
+        retryCount: 0,
+        maxRetries: 5,
+        nextRetryAt: new Date(),
+      })),
+
       skipDuplicates: true,
     });
+
+    if (inserted.count > 0) {
+      console.info(
+        `[GA4 QUOTATION CREATED] ${quotationId}: ${inserted.count} event(s)`,
+      );
+    }
   }
 
   async changeQuotationSigner(
