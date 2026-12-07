@@ -3,6 +3,7 @@ import multer from "multer";
 import { autoInjectable } from "tsyringe";
 import { NextAuthMiddleware } from "../../../middleware/nextAuth.middleware";
 import { autoVerifyPermission } from "../../../middleware/permission.middleware";
+import { verifySuperAdmin } from "../../../middleware/superAdmin.middleware";
 import { ApiError } from "../../../utils/api-error";
 import { MediaLibraryService } from "./media-library.service";
 
@@ -19,6 +20,7 @@ export class MediaLibraryRouter {
     this.router.use(autoVerifyPermission("media_asset", "read"));
     this.router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); next(); });
     this.router.get("/", this.list);
+    this.router.get("/:id/usage", verifySuperAdmin, this.usage);
     this.router.post("/", autoVerifyPermission("media_asset", "create"), (req, res, next) => {
       upload(req, res, (error) => {
         if (error instanceof multer.MulterError) {
@@ -31,6 +33,10 @@ export class MediaLibraryRouter {
     // No DELETE endpoint. Archiving does not remove the Cloudinary object.
   }
 
+  private usage = async (req: Request, res: Response, next: NextFunction) => {
+    try { res.json({ data: await this.service.usage(String(req.params.id)) }); }
+    catch (error) { next(error); }
+  };
   private list = async (req: Request, res: Response, next: NextFunction) => {
     try { res.json(await this.service.list({ page: req.query.page, limit: req.query.limit, q: req.query.q, status: req.query.status })); } catch (error) { next(error); }
   };

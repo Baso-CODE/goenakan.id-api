@@ -6,6 +6,7 @@ import { injectable } from "tsyringe";
 import { ApiError } from "../../../utils/api-error";
 import { CloudinaryService } from "../../cloudinary/cloudinary.service";
 import { PrismaService } from "../../prisma/prisma.service";
+import { inspectMediaUsage } from "./media-usage";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_PIXELS = 40_000_000;
@@ -29,6 +30,10 @@ export class MediaLibraryService {
     private readonly prisma: PrismaService,
     private readonly cloudinary: CloudinaryService,
   ) {}
+
+  async usage(id: string) {
+    return inspectMediaUsage(this.prisma, id);
+  }
 
   async list(query: { page?: unknown; limit?: unknown; q?: unknown; status?: unknown }) {
     const page = positiveInteger(query.page, 1, 10000);

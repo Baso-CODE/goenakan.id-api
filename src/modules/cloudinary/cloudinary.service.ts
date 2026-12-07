@@ -117,6 +117,7 @@ export class CloudinaryService {
       const uploadOptions = {
         ...options,
         access_mode: "public",
+        overwrite: false, // ML7: shared URLs must not be overwritten.
       };
 
       const uploadStream = cloudinary.uploader.upload_stream(
@@ -156,7 +157,7 @@ export class CloudinaryService {
       if (await this.isLibraryAsset(publicId)) {
         return { result: "protected", protected: true };
       }
-      return await cloudinary.uploader.destroy(publicId);
+      return { result: "protected", protected: true }; // ML7: retain even unregistered legacy images.
     } catch (error) {
       throw error;
     }
@@ -167,7 +168,7 @@ export class CloudinaryService {
       if (await this.isLibraryAsset(publicId)) {
         return { result: "protected", protected: true };
       }
-      return await cloudinary.uploader.destroy(publicId);
+      return { result: "protected", protected: true }; // ML7: retain even unregistered legacy images.
     } catch (error) {
       throw error;
     }
