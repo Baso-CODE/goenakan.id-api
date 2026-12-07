@@ -3,6 +3,10 @@ import { IsBoolean, IsOptional, IsString } from "class-validator";
 export class UpdateProductCategoryDTO {
   @IsOptional()
   @IsString()
+  imageMediaAssetId?: string;
+
+  @IsOptional()
+  @IsString()
   name_id?: string;
 
   @IsOptional()

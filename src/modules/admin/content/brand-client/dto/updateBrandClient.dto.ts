@@ -3,6 +3,10 @@ import { IsBoolean, IsNumber, IsOptional, IsString } from "class-validator";
 export class UpdateBrandClientDTO {
   @IsOptional()
   @IsString()
+  logoMediaAssetId?: string;
+
+  @IsOptional()
+  @IsString()
   name?: string;
 
   @IsOptional()

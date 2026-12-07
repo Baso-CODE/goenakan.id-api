@@ -66,7 +66,7 @@ export class HeroController {
         imageTablet: reqFiles?.imageTablet?.[0],
       };
 
-      if (!files.imageDesktop || !files.imageMobile) {
+      if ((!files.imageDesktop && body.desktopMediaAssetId === undefined) || (!files.imageMobile && body.mobileMediaAssetId === undefined)) {
         res
           .status(400)
           .json({ message: "Desktop and Mobile image files are required" });

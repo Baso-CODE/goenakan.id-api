@@ -15,6 +15,7 @@ export const PERMISSION_MODULES = [
   "shipment_note_category",
   "order",
 
+  "media_asset",
   "newsletter_subscriber",
   "newsletter_campaign",
   "newsletter_template",

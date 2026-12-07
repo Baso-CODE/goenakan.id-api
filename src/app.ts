@@ -87,6 +87,7 @@ import { SampleHistoryRouter } from "./modules/admin/sampleHistory/sampleHistory
 import { NewsletterOneClickRouter } from "./modules/newsletter-delivery/one-click.router";
 import { SeoSitemapRouter } from "./modules/seo/seo-sitemap.router";
 import { UploadRouter } from "./modules/upload/upload.router";
+import { MediaLibraryRouter } from "./modules/admin/media-library/media-library.router";
 import { AuthWebClientRouter } from "./modules/web-clients/auth-client/auth-client.router";
 import { CartRouter } from "./modules/web-clients/cart/cart.router";
 import { CustomerProfileRouter } from "./modules/web-clients/customer-profile/customer-profile.router";
@@ -203,6 +204,7 @@ export default class App {
     const sampleHistoryRouter = container.resolve(SampleHistoryRouter);
     const sucessStoryRouter = container.resolve(SuccessStoryRouter);
     const uploadRouter = container.resolve(UploadRouter);
+    const mediaLibraryRouter = container.resolve(MediaLibraryRouter);
     const seoSitemapRouter = container.resolve(SeoSitemapRouter);
     const productUrlApprovalRouter = container.resolve(
       ProductUrlApprovalRouter,
@@ -321,6 +323,7 @@ export default class App {
     this.app.use("/sample-history", sampleHistoryRouter.getRouter());
     this.app.use("/success-story", sucessStoryRouter.getRouter());
     this.app.use("/uploads", uploadRouter.getRouter());
+    this.app.use("/admin/media-library", mediaLibraryRouter.getRouter());
     this.app.use(
       "/product-url-approvals",
       productUrlApprovalRouter.getRouter(),

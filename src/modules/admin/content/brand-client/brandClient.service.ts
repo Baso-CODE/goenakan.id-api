@@ -5,6 +5,7 @@ import { SlugService } from "../../../../utils/genereateSlug";
 import { CloudinaryService } from "../../../cloudinary/cloudinary.service";
 import { PaginationService } from "../../../pagination/pagination.service";
 import { PrismaService } from "../../../prisma/prisma.service";
+import { resolveMediaSelection } from "../../media-library/media-selection";
 import { CreateBrandClientDTO } from "./dto/createBrandClient.dto";
 import { UpdateBrandClientDTO } from "./dto/updateBrandClient.dto";
 
@@ -54,10 +55,11 @@ export class BrandClientService {
 
   async createBrandClient(
     data: CreateBrandClientDTO,
-    file: Express.Multer.File,
+    file: Express.Multer.File | undefined,
   ) {
     // 1. Validasi File awal
-    if (!file) throw new ApiError("Logo file is required", 400);
+    const selectedMedia = await resolveMediaSelection(this.prisma, data.logoMediaAssetId, file, "brandclient");
+    if (!file && !selectedMedia) throw new ApiError("Logo file is required", 400);
 
     const slug = this.slug.create(data.name);
 
@@ -65,7 +67,7 @@ export class BrandClientService {
 
     // 2. Try-Catch untuk Cloudinary
     try {
-      uploadResult = await this.cloudinary.upload(file, {
+      uploadResult = selectedMedia ? { secure_url: selectedMedia.url, public_id: selectedMedia.publicId } : await this.cloudinary.upload(file!, {
         folder: "clients/logos",
       });
     } catch (error: any) {
@@ -89,7 +91,7 @@ export class BrandClientService {
 
       return newClient;
     } catch (error: any) {
-      if (uploadResult?.public_id) {
+      if (!selectedMedia && uploadResult?.public_id) {
         await this.cloudinary.delete(uploadResult.public_id).catch(() => null);
       }
 
@@ -116,14 +118,12 @@ export class BrandClientService {
   ) {
     const existing = await this.getBrandClientById(id);
 
-    let logoUrl = existing.logo;
-    let logoId = existing.logoId;
+    const selectedMedia = await resolveMediaSelection(this.prisma, data.logoMediaAssetId, file, "brandclient");
+    let logoUrl = selectedMedia?.url ?? existing.logo;
+    let logoId = selectedMedia?.publicId ?? existing.logoId;
 
     // Jika ada file baru, hapus yang lama dan upload yang baru
     if (file) {
-      if (existing.logoId) {
-        await this.cloudinary.delete(existing.logoId).catch(() => null);
-      }
       const uploadResult = await this.cloudinary.upload(file, {
         folder: "brand-clients",
       });
@@ -136,7 +136,10 @@ export class BrandClientService {
     return await this.prisma.brandClient.update({
       where: { id },
       data: {
-        ...data,
+        name: data.name,
+        country: data.country,
+        websiteUrl: data.websiteUrl,
+        isActive: data.isActive === undefined ? undefined : String(data.isActive) === "true",
         slug,
         logo: logoUrl,
         logoId: logoId,

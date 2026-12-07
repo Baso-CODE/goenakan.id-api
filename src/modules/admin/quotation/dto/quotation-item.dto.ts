@@ -40,6 +40,10 @@ export class QuotationItemTierDTO {
 
 export class CreateQuotationItemDTO {
   @IsOptional()
+  @IsUUID()
+  imageMediaAssetId?: string;
+
+  @IsOptional()
   @EmptyStringToUndefined
   @IsUUID()
   productId?: string;

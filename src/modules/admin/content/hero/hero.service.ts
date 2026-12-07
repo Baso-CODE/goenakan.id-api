@@ -5,6 +5,7 @@ import { translateWithDeepL } from "../../../../utils/deepl-translate";
 import { CloudinaryService } from "../../../cloudinary/cloudinary.service";
 import { PaginationService } from "../../../pagination/pagination.service";
 import { PrismaService } from "../../../prisma/prisma.service";
+import { resolveMediaSelection } from "../../media-library/media-selection";
 import { CreateHeroSlideDTO, UpdateHeroSlideDTO } from "./dto/hero.dto";
 
 // Interface baru untuk mengelompokkan file yang diupload
@@ -213,7 +214,10 @@ export class HeroService {
     // 1. VALIDATION
     // =====================================================
 
-    if (!files?.imageDesktop || !files?.imageMobile) {
+    const desktopMedia = await resolveMediaSelection(this.prisma, data.desktopMediaAssetId, files?.imageDesktop, "desktop hero");
+    const mobileMedia = await resolveMediaSelection(this.prisma, data.mobileMediaAssetId, files?.imageMobile, "mobile hero");
+    const tabletMedia = await resolveMediaSelection(this.prisma, data.tabletMediaAssetId, files?.imageTablet, "tablet hero");
+    if ((!files?.imageDesktop && !desktopMedia) || (!files?.imageMobile && !mobileMedia)) {
       throw new ApiError("Desktop and Mobile images are required", 400);
     }
 
@@ -270,28 +274,27 @@ export class HeroService {
 
     try {
       // Desktop
-      uploadDesktop = await this.cloudinary.upload(files.imageDesktop, {
+      uploadDesktop = desktopMedia ? { secure_url: desktopMedia.url, public_id: desktopMedia.publicId } : await this.cloudinary.upload(files.imageDesktop!, {
         folder: "hero-slides",
         resource_type: "image",
       });
-
-      uploadedPublicIds.push(uploadDesktop.public_id);
+      if (!desktopMedia) uploadedPublicIds.push(uploadDesktop.public_id);
 
       // Mobile
-      uploadMobile = await this.cloudinary.upload(files.imageMobile, {
+      uploadMobile = mobileMedia ? { secure_url: mobileMedia.url, public_id: mobileMedia.publicId } : await this.cloudinary.upload(files.imageMobile!, {
         folder: "hero-slides",
         resource_type: "image",
       });
-
-      uploadedPublicIds.push(uploadMobile.public_id);
+      if (!mobileMedia) uploadedPublicIds.push(uploadMobile.public_id);
 
       // Tablet optional
-      if (files.imageTablet) {
+      if (tabletMedia) {
+        uploadTablet = { secure_url: tabletMedia.url, public_id: tabletMedia.publicId };
+      } else if (files.imageTablet) {
         uploadTablet = await this.cloudinary.upload(files.imageTablet, {
           folder: "hero-slides",
           resource_type: "image",
         });
-
         uploadedPublicIds.push(uploadTablet.public_id);
       }
     } catch (error) {
@@ -437,14 +440,17 @@ export class HeroService {
     // 3. PREPARE CURRENT IMAGES
     // =====================================================
 
-    let imageUrl = existing.imageUrl;
-    let imagePublicId = existing.imagePublicId;
+    const desktopMedia = await resolveMediaSelection(this.prisma, data.desktopMediaAssetId, files?.imageDesktop, "desktop hero");
+    const mobileMedia = await resolveMediaSelection(this.prisma, data.mobileMediaAssetId, files?.imageMobile, "mobile hero");
+    const tabletMedia = await resolveMediaSelection(this.prisma, data.tabletMediaAssetId, files?.imageTablet, "tablet hero");
+    let imageUrl = desktopMedia?.url ?? existing.imageUrl;
+    let imagePublicId = desktopMedia?.publicId ?? existing.imagePublicId;
 
-    let imageMobileUrl = existing.imageMobileUrl;
-    let imageMobilePublicId = existing.imageMobilePublicId;
+    let imageMobileUrl = mobileMedia?.url ?? existing.imageMobileUrl;
+    let imageMobilePublicId = mobileMedia?.publicId ?? existing.imageMobilePublicId;
 
-    let imageTabletUrl = existing.imageTabletUrl;
-    let imageTabletPublicId = existing.imageTabletPublicId;
+    let imageTabletUrl = tabletMedia?.url ?? existing.imageTabletUrl;
+    let imageTabletPublicId = tabletMedia?.publicId ?? existing.imageTabletPublicId;
 
     const uploadedPublicIds: string[] = [];
     const oldPublicIdsToDelete: string[] = [];

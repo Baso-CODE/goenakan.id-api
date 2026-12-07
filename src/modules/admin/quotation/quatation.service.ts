@@ -5,6 +5,7 @@ import { CounterService } from "../../../utils/counter.service";
 import { CloudinaryService } from "../../cloudinary/cloudinary.service";
 import { PaginationService } from "../../pagination/pagination.service";
 import { PrismaService } from "../../prisma/prisma.service";
+import { prepareQuotationImages } from "./quotation-media";
 import { buildQuotationTrackingEvent } from "../../tracking-outbox/quotation-tracking.helper";
 import {
   getAttributionCutoff,
@@ -320,18 +321,8 @@ export class QuotationService {
     }
 
     // B. UPLOAD CLOUDINARY (Dilakukan di luar transaksi agar aman)
-    const fileByItemIndex: Record<number, Express.Multer.File> = {};
-    if (files && files.length > 0) {
-      for (const file of files) {
-        const match = file.fieldname.match(/^items\[(\d+)\]\[image\]$/);
-        if (match) {
-          fileByItemIndex[parseInt(match[1], 10)] = file;
-        }
-      }
-    }
-
-    const uploadedImages: Record<number, { url: string; publicId: string }> =
-      {};
+    const { fileByItemIndex, snapshots: uploadedImages } =
+      await prepareQuotationImages(this.prisma, data.items, files);
     for (const [idxStr, file] of Object.entries(fileByItemIndex)) {
       const idx = parseInt(idxStr, 10);
       try {
@@ -711,28 +702,12 @@ export class QuotationService {
       previousItems.map((item) => [item.id, item]),
     );
 
-    // Upload gambar baru ke Cloudinary.
-    const uploadedImages: Record<number, { url: string; publicId: string }> =
-      {};
+    // Resolve every selection and validate item ownership before any upload.
+    const { fileByItemIndex, snapshots: uploadedImages } =
+      await prepareQuotationImages(this.prisma, items, files, new Set(previousImages.keys()));
 
-    for (const file of files) {
-      const match = file.fieldname.match(/^items\[(\d+)\]\[image\]$/);
-
-      const index = match ? Number(match[1]) : -1;
-
-      if (!items || index < 0 || index >= items.length) {
-        throw new ApiError(
-          `Field upload gambar tidak valid: ${file.fieldname}`,
-          400,
-        );
-      }
-
-      if (!file.mimetype.startsWith("image/") || file.size > 5 * 1024 * 1024) {
-        throw new ApiError(
-          `Gambar item ke-${index + 1} harus berupa gambar maksimal 5MB.`,
-          400,
-        );
-      }
+    for (const [idxStr, file] of Object.entries(fileByItemIndex)) {
+      const index = Number(idxStr);
 
       try {
         const result = await this.cloudinary.upload(file, {
@@ -1380,9 +1355,9 @@ export class QuotationService {
       const manualImage = item.imageUrl;
 
       const imageUrl =
+        manualImage?.trim() ||
         variantImage?.trim() ||
         productImage?.trim() ||
-        manualImage?.trim() ||
         null;
 
       const productSlug = item.product?.slug?.trim() || null;

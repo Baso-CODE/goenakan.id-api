@@ -9,6 +9,10 @@ import {
 export class UpdatePortfolioDTO {
   @IsOptional()
   @IsString()
+  imageMediaAssetId?: string;
+
+  @IsOptional()
+  @IsString()
   title_id?: string;
 
   @IsOptional()

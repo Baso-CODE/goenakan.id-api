@@ -9,6 +9,10 @@ import {
 } from "class-validator";
 
 export class CreatePortfolioDTO {
+  @IsOptional()
+  @IsString()
+  imageMediaAssetId?: string;
+
   @IsNotEmpty({ message: "Judul portofolio (ID) wajib diisi" })
   @IsString()
   title_id!: string;

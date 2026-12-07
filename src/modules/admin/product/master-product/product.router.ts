@@ -2,11 +2,13 @@ import { Router } from "express";
 import multer from "multer";
 import { autoInjectable } from "tsyringe";
 import { ProductController } from "./product.controller";
+import { requireProductMediaRead } from "./product-media-selection";
 
 import { debugMiddleware } from "../../../../middleware/debugMiddleware";
 import { NextAuthMiddleware } from "../../../../middleware/nextAuth.middleware";
 import { parseFormData } from "../../../../middleware/parseFormData.middleware";
 import { autoVerifyPermission } from "../../../../middleware/permission.middleware";
+import { requireMediaReadWhenSelected } from "../../media-library/media-selection";
 import { transformVariantFiles } from "../../../../middleware/transformVariantFiles";
 import { validateBody } from "../../../../middleware/validation.middleware";
 import { SyncMockupPayloadDto } from "./dto/syncMockups.dto";
@@ -84,6 +86,7 @@ export class ProductRouter {
       debugMiddleware,
       productUploadFields,
       parseFormData,
+      requireProductMediaRead("create"),
       transformVariantFiles,
       this.productController.createProduct,
     );
@@ -111,6 +114,7 @@ export class ProductRouter {
     this.router.post(
       "/:id/image",
       upload.single("image"),
+      requireMediaReadWhenSelected("imageMediaAssetId"),
       this.productController.addImage,
     );
 
@@ -153,6 +157,7 @@ export class ProductRouter {
     this.router.put(
       "/:id/variants",
       upload.fields([{ name: "variantImages", maxCount: 50 }]),
+      requireProductMediaRead("update"),
       this.productController.updateProductVariants,
     );
 

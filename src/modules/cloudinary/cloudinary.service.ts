@@ -6,6 +6,8 @@ import {
 import sharp from "sharp";
 import { Readable } from "stream";
 import { env } from "../../config";
+import { container } from "tsyringe";
+import { PrismaService } from "../prisma/prisma.service";
 
 export class CloudinaryService {
   constructor() {
@@ -131,9 +133,29 @@ export class CloudinaryService {
     });
   };
 
+  // ML3: A registered media asset (active OR archived) may be shared by many modules.
+  // Fail closed if the database is unavailable; never destroy a registered asset.
+  private isLibraryAsset = async (publicId: string): Promise<boolean> => {
+    if (!publicId) return false;
+    const prisma = container.resolve(PrismaService);
+    const asset = await prisma.mediaAsset.findFirst({
+      where: {
+        OR: [
+          { publicId },
+          ...(!publicId.includes("/") ? [{ publicId: { endsWith: `/${publicId}` } }] : []),
+        ],
+      },
+      select: { id: true },
+    });
+    return Boolean(asset);
+  };
+
   public remove = async (secureUrl: string): Promise<any> => {
     try {
       const publicId = this.extractPublicIdFromUrl(secureUrl);
+      if (await this.isLibraryAsset(publicId)) {
+        return { result: "protected", protected: true };
+      }
       return await cloudinary.uploader.destroy(publicId);
     } catch (error) {
       throw error;
@@ -142,6 +164,9 @@ export class CloudinaryService {
 
   public delete = async (publicId: string): Promise<any> => {
     try {
+      if (await this.isLibraryAsset(publicId)) {
+        return { result: "protected", protected: true };
+      }
       return await cloudinary.uploader.destroy(publicId);
     } catch (error) {
       throw error;

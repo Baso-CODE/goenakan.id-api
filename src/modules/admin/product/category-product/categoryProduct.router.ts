@@ -6,6 +6,7 @@ import { ProductCategoryController } from "./categoryProduct.controller";
 import multer from "multer";
 import { NextAuthMiddleware } from "../../../../middleware/nextAuth.middleware";
 import { autoVerifyPermission } from "../../../../middleware/permission.middleware";
+import { requireMediaReadWhenSelected } from "../../media-library/media-selection";
 
 const upload = multer({ storage: multer.memoryStorage() });
 
@@ -59,6 +60,7 @@ export class ProductCategoryRouter {
     this.router.post(
       "/",
       upload.single("image"), // Memproses upload gambar kategori
+      requireMediaReadWhenSelected("imageMediaAssetId"),
       this.productCategoryController.createCategory,
     );
 
@@ -66,6 +68,7 @@ export class ProductCategoryRouter {
     this.router.patch(
       "/:id",
       upload.single("image"), // Memproses update gambar kategori
+      requireMediaReadWhenSelected("imageMediaAssetId"),
       this.productCategoryController.updateCategory,
     );
 

@@ -1,4 +1,5 @@
 import { ApiError } from "../../../utils/api-error";
+import { parseNewsletterImageId } from "./newsletter-image";
 
 export type ContentKind = "campaign" | "template";
 export type NewsletterLocale = "id" | "en";
@@ -25,7 +26,7 @@ export function parseVersion(input: unknown): number {
 
 export function parseContent(input: unknown, update = false) {
   const data = objectBody(input);
-  const keys = new Set(["name", "subject", "preheader", "body", "ctaLabel", "ctaUrl", "locale", ...(update ? ["version"] : [])]);
+  const keys = new Set(["name", "subject", "preheader", "body", "ctaLabel", "ctaUrl", "locale", "imageMediaAssetId", ...(update ? ["version"] : [])]);
   if (Object.keys(data).some(key => !keys.has(key))) {
     throw new ApiError("Unknown content field.", 400);
   }
@@ -57,6 +58,7 @@ export function parseContent(input: unknown, update = false) {
     preheader: field("preheader", 200),
     body: field("body", 15000, true, true),
     ctaLabel, ctaUrl,
+    ...(data.imageMediaAssetId !== undefined ? { imageMediaAssetId: parseNewsletterImageId(data.imageMediaAssetId) } : {}),
     locale: parseLocale(data.locale),
   };
 }

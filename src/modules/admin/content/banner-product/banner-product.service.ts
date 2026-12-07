@@ -4,6 +4,7 @@ import { ApiError } from "../../../../utils/api-error";
 import { CloudinaryService } from "../../../cloudinary/cloudinary.service";
 import { PaginationService } from "../../../pagination/pagination.service";
 import { PrismaService } from "../../../prisma/prisma.service";
+import { resolveMediaSelection } from "../../media-library/media-selection";
 import { CreateBannerDto, UpdateBannerDto } from "./dto/banner-product.dto";
 
 @injectable()
@@ -83,14 +84,15 @@ export class BannerProductService {
   // ====================================================================
   // 3. CREATE BANNER
   // ====================================================================
-  async createBanner(data: CreateBannerDto, file: Express.Multer.File) {
-    if (!file) throw new ApiError("Banner image is required", 400);
+  async createBanner(data: CreateBannerDto, file: Express.Multer.File | undefined) {
+    const selectedMedia = await resolveMediaSelection(this.prisma, data.imageMediaAssetId, file, "banner");
+    if (!file && !selectedMedia) throw new ApiError("Banner image is required", 400);
 
     let uploadResult;
 
     // --- UPLOAD KE CLOUDINARY ---
     try {
-      uploadResult = await this.cloudinary.upload(file, {
+      uploadResult = selectedMedia ? { secure_url: selectedMedia.url, public_id: selectedMedia.publicId } : await this.cloudinary.upload(file!, {
         folder: "banners",
       });
     } catch (error: any) {
@@ -118,7 +120,7 @@ export class BannerProductService {
       return newBanner;
     } catch (error: any) {
       // Rollback gambar jika database gagal
-      if (uploadResult?.public_id) {
+      if (!selectedMedia && uploadResult?.public_id) {
         await this.cloudinary.delete(uploadResult.public_id).catch(() => null);
       }
 
@@ -140,19 +142,13 @@ export class BannerProductService {
   ) {
     const existing = await this.getBannerById(id);
 
-    let imageUrl = existing.imageUrl;
-    let imagePublicId = existing.imagePublicId;
+    const selectedMedia = await resolveMediaSelection(this.prisma, data.imageMediaAssetId, file, "banner");
+    let imageUrl = selectedMedia?.url ?? existing.imageUrl;
+    let imagePublicId = selectedMedia?.publicId ?? existing.imagePublicId;
 
     // --- JIKA ADA FILE BARU ---
     if (file) {
       try {
-        // 1. Hapus file lama di Cloudinary
-        if (existing.imagePublicId) {
-          await this.cloudinary
-            .delete(existing.imagePublicId)
-            .catch(() => null);
-        }
-
         // 2. Upload file baru
         const uploadResult = await this.cloudinary.upload(file, {
           folder: "banners",

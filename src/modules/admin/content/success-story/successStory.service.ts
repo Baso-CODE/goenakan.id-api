@@ -5,6 +5,7 @@ import { SlugService } from "../../../../utils/genereateSlug"; // ✨ Pastikan p
 import { CloudinaryService } from "../../../cloudinary/cloudinary.service";
 import { PaginationService } from "../../../pagination/pagination.service";
 import { PrismaService } from "../../../prisma/prisma.service";
+import { resolveMediaSelection } from "../../media-library/media-selection";
 import {
   CreateSuccessStoryDTO,
   UpdateSuccessStoryDTO,
@@ -135,7 +136,20 @@ export class SuccessStoryService {
     // 1. VALIDATION
     // =====================================================
 
-    if (!data.heroImageUrl?.trim()) {
+    if (data.heroMediaAssetId !== undefined && data.heroImageUrl !== undefined) {
+      throw new ApiError("Choose either URL or Media Library for heroImageUrl", 400);
+    }
+    const heroMedia = await resolveMediaSelection(this.prisma, data.heroMediaAssetId, undefined, "heroImageUrl");
+    if (data.media1AssetId !== undefined && data.media1Url !== undefined) {
+      throw new ApiError("Choose either URL or Media Library for media1Url", 400);
+    }
+    const media1 = await resolveMediaSelection(this.prisma, data.media1AssetId, undefined, "media1Url");
+    if (data.media2AssetId !== undefined && data.media2Url !== undefined) {
+      throw new ApiError("Choose either URL or Media Library for media2Url", 400);
+    }
+    const media2 = await resolveMediaSelection(this.prisma, data.media2AssetId, undefined, "media2Url");
+    const heroUrl = heroMedia?.url ?? data.heroImageUrl;
+    if (!heroUrl?.trim()) {
       throw new ApiError("Hero Image URL is required", 400);
     }
 
@@ -145,17 +159,15 @@ export class SuccessStoryService {
     // 2. EXTRACT CLOUDINARY PUBLIC IDs
     // =====================================================
 
-    const heroPublicId = this.cloudinary.extractPublicIdFromUrl(
-      data.heroImageUrl,
-    );
+    const heroPublicId = heroMedia?.publicId ?? this.cloudinary.extractPublicIdFromUrl(heroUrl);
 
-    const media1PublicId = data.media1Url
+    const media1PublicId = media1?.publicId ?? (data.media1Url
       ? this.cloudinary.extractPublicIdFromUrl(data.media1Url)
-      : null;
+      : null);
 
-    const media2PublicId = data.media2Url
+    const media2PublicId = media2?.publicId ?? (data.media2Url
       ? this.cloudinary.extractPublicIdFromUrl(data.media2Url)
-      : null;
+      : null);
 
     // =====================================================
     // 3. DEEPL TRANSLATION
@@ -200,14 +212,14 @@ export class SuccessStoryService {
           },
 
           // Hero Image
-          heroImageUrl: data.heroImageUrl,
+          heroImageUrl: heroUrl,
           heroImagePublicId: heroPublicId,
 
           // Additional Media
-          media1Url: data.media1Url || null,
+          media1Url: media1?.url ?? (data.media1Url || null),
           media1PublicId,
 
-          media2Url: data.media2Url || null,
+          media2Url: media2?.url ?? (data.media2Url || null),
           media2PublicId,
         },
       });
@@ -262,6 +274,18 @@ export class SuccessStoryService {
       media2PublicId,
     } = existing;
 
+    if (data.heroMediaAssetId !== undefined && data.heroImageUrl !== undefined) {
+      throw new ApiError("Choose either URL or Media Library for heroImageUrl", 400);
+    }
+    const heroMedia = await resolveMediaSelection(this.prisma, data.heroMediaAssetId, undefined, "heroImageUrl");
+    if (data.media1AssetId !== undefined && data.media1Url !== undefined) {
+      throw new ApiError("Choose either URL or Media Library for media1Url", 400);
+    }
+    const media1 = await resolveMediaSelection(this.prisma, data.media1AssetId, undefined, "media1Url");
+    if (data.media2AssetId !== undefined && data.media2Url !== undefined) {
+      throw new ApiError("Choose either URL or Media Library for media2Url", 400);
+    }
+    const media2 = await resolveMediaSelection(this.prisma, data.media2AssetId, undefined, "media2Url");
     const oldPublicIdsToDelete = new Set<string>();
 
     // =====================================================
@@ -281,7 +305,10 @@ export class SuccessStoryService {
     // 4. PREPARE HERO IMAGE
     // =====================================================
 
-    if (data.heroImageUrl !== undefined) {
+    if (heroMedia) {
+      heroImageUrl = heroMedia.url;
+      heroImagePublicId = heroMedia.publicId;
+    } else if (data.heroImageUrl !== undefined) {
       if (!data.heroImageUrl?.trim()) {
         throw new ApiError("Hero Image URL cannot be empty", 400);
       }
@@ -303,7 +330,10 @@ export class SuccessStoryService {
     // 5. PREPARE MEDIA 1
     // =====================================================
 
-    if (data.media1Url !== undefined && data.media1Url !== existing.media1Url) {
+    if (media1) {
+      media1Url = media1.url;
+      media1PublicId = media1.publicId;
+    } else if (data.media1Url !== undefined && data.media1Url !== existing.media1Url) {
       if (existing.media1PublicId) {
         oldPublicIdsToDelete.add(existing.media1PublicId);
       }
@@ -319,7 +349,10 @@ export class SuccessStoryService {
     // 6. PREPARE MEDIA 2
     // =====================================================
 
-    if (data.media2Url !== undefined && data.media2Url !== existing.media2Url) {
+    if (media2) {
+      media2Url = media2.url;
+      media2PublicId = media2.publicId;
+    } else if (data.media2Url !== undefined && data.media2Url !== existing.media2Url) {
       if (existing.media2PublicId) {
         oldPublicIdsToDelete.add(existing.media2PublicId);
       }

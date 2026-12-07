@@ -1,6 +1,7 @@
 import { injectable } from "tsyringe";
 import { PrismaService } from "../../prisma/prisma.service";
 import { ApiError } from "../../../utils/api-error";
+import { newsletterImageSnapshot } from "./newsletter-image";
 import type { ContentKind, ListQuery, NewsletterContentInput, NewsletterLocale } from "./campaign-validation";
 
 @injectable()
@@ -30,7 +31,9 @@ export class NewsletterCampaignService {
   }
 
   async create(kind: ContentKind, input: NewsletterContentInput, actorId: string) {
-    const data = { ...input, createdById: actorId, updatedById: actorId };
+    const { imageMediaAssetId, ...content } = input;
+    const image = await newsletterImageSnapshot(this.prisma, imageMediaAssetId);
+    const data = { ...content, ...image, createdById: actorId, updatedById: actorId };
     return kind === "campaign"
       ? this.prisma.newsletterCampaign.create({ data: { ...data, status: "DRAFT" } })
       : this.prisma.newsletterTemplate.create({ data });
@@ -38,7 +41,9 @@ export class NewsletterCampaignService {
 
   async update(kind: ContentKind, id: string, version: number, input: NewsletterContentInput, actorId: string) {
     return this.prisma.$transaction(async tx => {
-      const data = { ...input, updatedById: actorId, version: { increment: 1 } };
+      const { imageMediaAssetId, ...content } = input;
+      const image = await newsletterImageSnapshot(tx, imageMediaAssetId);
+      const data = { ...content, ...image, updatedById: actorId, version: { increment: 1 } };
       if (kind === "campaign") {
         const result = await tx.newsletterCampaign.updateMany({ where: { id, version, status: "DRAFT" }, data });
         if (result.count !== 1) throw new ApiError("Campaign changed, no longer exists, or is not a draft. Refresh the page.", 409);

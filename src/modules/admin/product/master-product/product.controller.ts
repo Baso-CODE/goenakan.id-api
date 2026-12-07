@@ -1,4 +1,5 @@
 import countryToCurrency from "country-to-currency";
+import { ApiError } from "../../../../utils/api-error";
 import { NextFunction, Request, Response } from "express";
 import { injectable } from "tsyringe";
 import { CreateProductDTO } from "./dto/createProduct.dto";
@@ -405,6 +406,7 @@ export class ProductController {
     try {
       // data JSON berada pada req.body.data
       const dto: UpdateProductVariantsDTO = JSON.parse(req.body.data);
+      if (dto.productId !== req.params.id) throw new ApiError("Product ID mismatch", 400);
 
       // cast files
       const files = req.files as unknown as UpdateProductVariantFiles;

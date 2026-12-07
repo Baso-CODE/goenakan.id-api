@@ -14,6 +14,14 @@ import { ArticleSeoDTO } from "./articleSEO.dto";
 
 export class CreateArticleDTO {
   @IsString()
+  @IsOptional()
+  coverMediaAssetId?: string;
+
+  @IsString()
+  @IsOptional()
+  coverMobileMediaAssetId?: string;
+
+  @IsString()
   @IsNotEmpty({ message: "Judul artikel tidak boleh kosong" })
   title!: string;
 
@@ -102,6 +110,14 @@ export class CreateArticleDTO {
 }
 
 export class UpdateArticleDTO {
+  @IsString()
+  @IsOptional()
+  coverMediaAssetId?: string;
+
+  @IsString()
+  @IsOptional()
+  coverMobileMediaAssetId?: string;
+
   @IsString()
   @IsOptional()
   title?: string;

@@ -4,6 +4,7 @@ import { autoInjectable } from "tsyringe";
 
 import { NextAuthMiddleware } from "../../../../middleware/nextAuth.middleware";
 import { autoVerifyPermission } from "../../../../middleware/permission.middleware";
+import { requireMediaReadWhenSelected } from "../../media-library/media-selection";
 import { BrandClientController } from "./brandClient.controller";
 
 const upload = multer({
@@ -53,6 +54,7 @@ export class BrandClientRouter {
     this.router.post(
       "/",
       upload.single("logo"),
+      requireMediaReadWhenSelected("logoMediaAssetId"),
       this.brandClientController.createBrandClient,
     );
 
@@ -60,6 +62,7 @@ export class BrandClientRouter {
     this.router.patch(
       "/:id",
       upload.single("logo"),
+      requireMediaReadWhenSelected("logoMediaAssetId"),
       this.brandClientController.updateBrandClient,
     );
 

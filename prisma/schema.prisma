@@ -3226,6 +3226,10 @@ model NewsletterSubscriber {
 }
 
 model NewsletterCampaign {
+  imageMediaAssetId String? @db.VarChar(191)
+  imageUrl          String? @db.Text
+  imageAltText      String? @db.VarChar(255)
+
   id          String   @id @default(uuid())
   name        String   @db.VarChar(120)
   subject     String   @db.VarChar(180)
@@ -3286,6 +3290,10 @@ model NewsletterCampaignRecipient {
 }
 
 model NewsletterTemplate {
+  imageMediaAssetId String? @db.VarChar(191)
+  imageUrl          String? @db.Text
+  imageAltText      String? @db.VarChar(255)
+
   id          String   @id @default(uuid())
   name        String   @db.VarChar(120)
   subject     String   @db.VarChar(180)
@@ -3302,4 +3310,26 @@ model NewsletterTemplate {
 
   @@index([locale, updatedAt])
   @@map("newsletter_templates")
+}
+
+model MediaAsset {
+  id           String    @id @default(uuid())
+  publicId     String    @unique @db.VarChar(255)
+  url          String    @db.Text
+  originalName String    @db.VarChar(255)
+  format       String    @db.VarChar(20)
+  bytes        Int
+  width        Int
+  height       Int
+  sha256       String?    @unique @db.Char(64)
+  altText      String?   @db.VarChar(255)
+  uploadedById String?    @db.VarChar(191)
+  archivedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  origin       String    @default("UPLOAD") @db.VarChar(20)
+
+  @@index([archivedAt, createdAt])
+  @@map("media_assets")
 }

@@ -4,6 +4,7 @@ import { autoInjectable } from "tsyringe";
 
 import { NextAuthMiddleware } from "../../../../middleware/nextAuth.middleware";
 import { autoVerifyPermission } from "../../../../middleware/permission.middleware";
+import { requireMediaReadWhenSelected } from "../../media-library/media-selection";
 import { validateBody } from "../../../../middleware/validation.middleware";
 import {
   CreateSuccessStoryDTO,
@@ -60,12 +61,14 @@ export class SuccessStoryRouter {
     this.router.post(
       "/",
       validateBody(CreateSuccessStoryDTO),
+      requireMediaReadWhenSelected("heroMediaAssetId", "media1AssetId", "media2AssetId"),
       this.controller.create,
     );
 
     this.router.patch(
       "/:id",
       validateBody(UpdateSuccessStoryDTO),
+      requireMediaReadWhenSelected("heroMediaAssetId", "media1AssetId", "media2AssetId"),
       this.controller.update,
     );
     this.router.delete("/:id", this.controller.delete);

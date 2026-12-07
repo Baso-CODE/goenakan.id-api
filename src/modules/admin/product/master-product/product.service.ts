@@ -6,6 +6,8 @@ import { SlugService } from "../../../../utils/genereateSlug";
 import { CloudinaryService } from "../../../cloudinary/cloudinary.service";
 import { PaginationService } from "../../../pagination/pagination.service";
 import { PrismaService } from "../../../prisma/prisma.service";
+import { resolveMediaSelection } from "../../media-library/media-selection";
+import { combinationKey, prepareCreateMedia, prepareVariantUpdateMedia } from "./product-media-selection";
 import { CurrencyConversionService } from "../../currency/convertionCurrency.service";
 import { BatchPriceModifierDTO } from "./dto/batchPriceModifier.dto";
 import { CreatePriceTierDTO, CreateProductDTO } from "./dto/createProduct.dto";
@@ -185,6 +187,8 @@ export class ProductService {
       createdAttributeIds = [],
     } = data;
 
+    const preparedMedia = await prepareCreateMedia(this.prisma, data, files);
+
     let uploadedImages: {
       url: string;
       publicId: string;
@@ -202,6 +206,15 @@ export class ProductService {
 
     // ============ MEDIA UPLOAD (IMAGE ONLY) ============
     try {
+      if (preparedMedia.gallery) {
+        for (const entry of preparedMedia.gallery) {
+          const upload = entry.asset ? { secure_url: entry.asset.url, public_id: entry.asset.publicId }
+            : entry.file ? await this.cloudinary.upload(entry.file, { folder: "products", resource_type: "image" })
+            : { secure_url: entry.meta.url!, public_id: entry.meta.publicId || `fe_link_${Date.now()}_${Math.random()}` };
+          uploadedImages.push({ url: upload.secure_url, publicId: upload.public_id,
+            isFeatured: entry.meta.isFeatured || false, altText: entry.meta.altText || data.name || "Product Image" });
+        }
+      } else {
       if (imagesMetadata && imagesMetadata.length > 0) {
         for (const meta of imagesMetadata) {
           if (meta.url) {
@@ -235,7 +248,9 @@ export class ProductService {
           });
         }
       }
+      }
     } catch (error) {
+      if (error instanceof ApiError) throw error;
       throw new ApiError("Failed to upload image files to Cloudinary", 500);
     }
 
@@ -299,6 +314,7 @@ export class ProductService {
 
     try {
       const newProduct = await this.prisma.$transaction(async (tx) => {
+        const createdVariantIds = new Map<string, string>();
         // 1. CREATE PRODUCT
         const product = await tx.product.create({
           data: {
@@ -509,12 +525,28 @@ export class ProductService {
           });
 
           for (const variant of variantCreates) {
-            await tx.productVariant.create({ data: variant });
+            const createdVariant = await tx.productVariant.create({ data: variant });
+            createdVariantIds.set(combinationKey(variant.attributeValues.createMany.data.map((entry) => entry.attributeValueId)), createdVariant.id);
           }
         }
 
         // 4. UPLOAD VARIANT IMAGES
-        if (files.variantImages && variantImagesMetadata.length > 0) {
+        if (preparedMedia.variants) {
+          // Match actual combinations rather than timestamps or list positions.
+          for (const entry of preparedMedia.variants) {
+            if (!createdVariantIds.has(combinationKey(entry.meta.attributeValueIds))) throw new ApiError("Image references a variant that was not created", 400);
+          }
+          for (const entry of preparedMedia.variants) {
+            const variantId = createdVariantIds.get(combinationKey(entry.meta.attributeValueIds));
+            if (!variantId) throw new ApiError("Image references a variant that was not created", 400);
+            const uploaded = entry.asset ? { secure_url: entry.asset.url, public_id: entry.asset.publicId }
+              : await this.cloudinary.upload(entry.file!, { folder: "products/variants", resource_type: "image" });
+            await tx.productVariantImage.create({ data: {
+              variantId, url: uploaded.secure_url, publicId: uploaded.public_id,
+              isFeatured: entry.meta.isFeatured === true, altText: entry.meta.altText || "",
+            } });
+          }
+        } else if (files.variantImages && variantImagesMetadata.length > 0) {
           const variants = await tx.productVariant.findMany({
             where: { productId: product.id },
             orderBy: { createdAt: "asc" },
@@ -579,6 +611,7 @@ export class ProductService {
       return this.getProductById(newProduct.id);
     } catch (dbError) {
       console.error("🔥 RAW PRISMA ERROR 🔥", dbError);
+      if (dbError instanceof ApiError) throw dbError;
       throw new ApiError(
         "Database error occurred while creating product. Please check the backend console for details.",
         500,
@@ -1728,12 +1761,44 @@ export class ProductService {
       isFeatured?: boolean | string;
       altText?: string;
       url?: string;
+      imageMediaAssetId?: string;
       mockupSideName?: string | null;
       attributeValueId?: string | null;
       printPositionValueId?: string | null;
       printSideValueId?: string | null;
     },
   ) {
+    const selectedMedia = await resolveMediaSelection(
+      this.prisma, metadata?.imageMediaAssetId, file, "product gallery image",
+    );
+    if (selectedMedia && metadata?.url !== undefined) {
+      throw new ApiError("Choose either URL or Media Library for product image", 400);
+    }
+    if (selectedMedia) {
+      const product = await this.prisma.product.findUnique({ where: { id }, select: { id: true } });
+      if (!product) throw new ApiError("Product not found", 404);
+      if (metadata?.mockupSideName || metadata?.attributeValueId || metadata?.printPositionValueId || metadata?.printSideValueId) {
+        throw new ApiError("Configure attributes and mockups after adding the library image", 400);
+      }
+      // Keep the shared Cloudinary asset ID; never substitute an artificial ID.
+      // Each gallery row owns its own metadata and mockup/attribute configuration.
+      const isFeatured = metadata?.isFeatured === true || metadata?.isFeatured === "true";
+      await this.prisma.$transaction(async (tx) => {
+        const lastImage = await tx.productImage.findFirst({
+          where: { productId: id }, orderBy: { sortOrder: "desc" }, select: { sortOrder: true },
+        });
+        if (isFeatured) {
+          await tx.productImage.updateMany({ where: { productId: id }, data: { isFeatured: false } });
+        }
+        await tx.productImage.create({ data: {
+          productId: id, url: selectedMedia.url, publicId: selectedMedia.publicId,
+          isFeatured, altText: metadata?.altText || "Product Image",
+          sortOrder: (lastImage?.sortOrder ?? -1) + 1,
+        } });
+      });
+      return this.getProductById(id);
+    }
+
     let secureUrl = "";
     let publicId = "";
 
@@ -2244,6 +2309,7 @@ export class ProductService {
     files: UpdateProductVariantFiles,
   ) {
     const { productId, variants } = dto;
+    const selectedVariantMedia = await prepareVariantUpdateMedia(this.prisma, dto, files);
 
     const existingVariants = await this.prisma.productVariant.findMany({
       where: { productId },
@@ -2413,7 +2479,10 @@ export class ProductService {
 
       for (let i = 0; i < FEImages.length; i++) {
         const img = FEImages[i];
-        if (img.fileIndex != null) {
+        const selectedAsset = selectedVariantMedia.get(img);
+        if (selectedAsset) {
+          uploadedResults.push({ tempIndex: i, url: selectedAsset.url, publicId: selectedAsset.publicId });
+        } else if (img.fileIndex != null) {
           const file = allUploadedFiles[img.fileIndex];
           if (!file) continue;
 
@@ -2446,7 +2515,7 @@ export class ProductService {
       for (const id of toDelete) {
         const img = dbImages.find((x) => x.id === id);
         if (img) {
-          await this.cloudinary.remove(img.publicId);
+          // Keep remote files until ML7 usage-aware cleanup. Remove only this reference.
           await this.prisma.productVariantImage.delete({ where: { id } });
         }
       }

@@ -4,6 +4,7 @@ import { ApiError } from "../../../../utils/api-error";
 import { CloudinaryService } from "../../../cloudinary/cloudinary.service";
 import { PaginationService } from "../../../pagination/pagination.service";
 import { PrismaService } from "../../../prisma/prisma.service";
+import { resolveMediaSelection } from "../../media-library/media-selection";
 import { CreatePopupBannerDTO, UpdatePopupBannerDTO } from "./dto/banner.dto";
 
 // Tipe helper untuk Multiple Files dari Multer
@@ -106,18 +107,20 @@ export class PopupBannerService {
     // 1. Validasi File (Wajib ada keduanya saat Create)
     const desktopFile = files.desktopImage?.[0];
     const mobileFile = files.mobileImage?.[0];
+    const desktopMedia = await resolveMediaSelection(this.prisma, data.desktopMediaAssetId, desktopFile, "desktop popup");
+    const mobileMedia = await resolveMediaSelection(this.prisma, data.mobileMediaAssetId, mobileFile, "mobile popup");
 
-    if (!desktopFile || !mobileFile) {
+    if ((!desktopFile && !desktopMedia) || (!mobileFile && !mobileMedia)) {
       throw new ApiError("Both Desktop and Mobile images are required", 400);
     }
 
     // 2. Upload ke Cloudinary (Parallel Upload biar cepat)
     const [desktopUpload, mobileUpload] = await Promise.all([
-      this.cloudinary.upload(desktopFile, {
+      desktopMedia ? Promise.resolve({ secure_url: desktopMedia.url, public_id: desktopMedia.publicId }) : this.cloudinary.upload(desktopFile!, {
         folder: "popup-banners/desktop",
         resource_type: "image",
       }),
-      this.cloudinary.upload(mobileFile, {
+      mobileMedia ? Promise.resolve({ secure_url: mobileMedia.url, public_id: mobileMedia.publicId }) : this.cloudinary.upload(mobileFile!, {
         folder: "popup-banners/mobile",
         resource_type: "image",
       }),
@@ -172,14 +175,13 @@ export class PopupBannerService {
 
     const desktopFile = files.desktopImage?.[0];
     const mobileFile = files.mobileImage?.[0];
+    const desktopMedia = await resolveMediaSelection(this.prisma, data.desktopMediaAssetId, desktopFile, "desktop popup");
+    const mobileMedia = await resolveMediaSelection(this.prisma, data.mobileMediaAssetId, mobileFile, "mobile popup");
 
-    // 1. Handle Update Desktop Image
-    if (desktopFile) {
-      if (existing.desktopImageUrl) {
-        await this.cloudinary
-          .remove(existing.desktopImageUrl)
-          .catch(console.error);
-      }
+    if (desktopMedia) {
+      desktopImageUrl = desktopMedia.url;
+      desktopImagePublicId = desktopMedia.publicId;
+    } else if (desktopFile) {
       const upload = await this.cloudinary.upload(desktopFile, {
         folder: "popup-banners/desktop",
         resource_type: "image",
@@ -188,13 +190,10 @@ export class PopupBannerService {
       desktopImagePublicId = upload.public_id;
     }
 
-    // 2. Handle Update Mobile Image
-    if (mobileFile) {
-      if (existing.mobileImageUrl) {
-        await this.cloudinary
-          .remove(existing.mobileImageUrl)
-          .catch(console.error);
-      }
+    if (mobileMedia) {
+      mobileImageUrl = mobileMedia.url;
+      mobileImagePublicId = mobileMedia.publicId;
+    } else if (mobileFile) {
       const upload = await this.cloudinary.upload(mobileFile, {
         folder: "popup-banners/mobile",
         resource_type: "image",

@@ -8,6 +8,7 @@ import { injectable } from "tsyringe";
 import type { AuthenticatedRequest } from "../../../middleware/AuthenticatedUser";
 import { NextAuthMiddleware } from "../../../middleware/nextAuth.middleware";
 import { autoVerifyPermission } from "../../../middleware/permission.middleware";
+import { requireMediaReadWhenSelected } from "../media-library/media-selection";
 import { ApiError } from "../../../utils/api-error";
 import {
   parseContent,
@@ -80,6 +81,7 @@ export class NewsletterCampaignRouter {
       path,
       read,
       autoVerifyPermission(module, "create"),
+      requireMediaReadWhenSelected("imageMediaAssetId"),
       handle(async (req, res) => {
         const data = await this.service.create(
           kind,
@@ -93,6 +95,7 @@ export class NewsletterCampaignRouter {
       `${path}/:id`,
       read,
       autoVerifyPermission(module, "update"),
+      requireMediaReadWhenSelected("imageMediaAssetId"),
       handle(async (req, res) => {
         const data = await this.service.update(
           kind,

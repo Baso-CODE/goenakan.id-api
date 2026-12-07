@@ -4,6 +4,7 @@ import { autoInjectable } from "tsyringe";
 
 import { NextAuthMiddleware } from "../../../../middleware/nextAuth.middleware";
 import { autoVerifyPermission } from "../../../../middleware/permission.middleware";
+import { requireMediaReadWhenSelected } from "../../media-library/media-selection";
 import { validateBody } from "../../../../middleware/validation.middleware";
 import { CreateHeroSlideDTO, UpdateHeroSlideDTO } from "./dto/hero.dto";
 import { HeroController } from "./hero.controller";
@@ -45,6 +46,7 @@ export class HeroRouter {
       "/",
       uploadFields,
       validateBody(CreateHeroSlideDTO),
+      requireMediaReadWhenSelected("desktopMediaAssetId", "mobileMediaAssetId", "tabletMediaAssetId"),
       this.heroController.create,
     );
 
@@ -53,6 +55,7 @@ export class HeroRouter {
       "/:id",
       uploadFields,
       validateBody(UpdateHeroSlideDTO),
+      requireMediaReadWhenSelected("desktopMediaAssetId", "mobileMediaAssetId", "tabletMediaAssetId"),
       this.heroController.update,
     );
 
