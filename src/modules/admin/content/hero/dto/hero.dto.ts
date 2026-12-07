@@ -19,6 +19,16 @@ const parseBoolean = (value: unknown) => {
 // =====================================================
 
 export class CreateHeroSlideDTO {
+  @IsOptional()
+  @IsString()
+  desktopMediaAssetId?: string;
+  @IsOptional()
+  @IsString()
+  mobileMediaAssetId?: string;
+  @IsOptional()
+  @IsString()
+  tabletMediaAssetId?: string;
+
   @IsString()
   @IsNotEmpty()
   titleId!: string;
@@ -64,6 +74,16 @@ export class CreateHeroSlideDTO {
 // =====================================================
 
 export class UpdateHeroSlideDTO {
+  @IsOptional()
+  @IsString()
+  desktopMediaAssetId?: string;
+  @IsOptional()
+  @IsString()
+  mobileMediaAssetId?: string;
+  @IsOptional()
+  @IsString()
+  tabletMediaAssetId?: string;
+
   @IsOptional()
   @IsString()
   @IsNotEmpty()

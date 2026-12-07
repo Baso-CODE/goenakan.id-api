@@ -1,4 +1,6 @@
 export interface CreateBannerDto {
+  imageMediaAssetId?: string;
+
   title?: string;
   subtitle?: string;
   imageUrl: string;
@@ -8,6 +10,8 @@ export interface CreateBannerDto {
 }
 
 export interface UpdateBannerDto {
+  imageMediaAssetId?: string;
+
   title?: string;
   subtitle?: string;
   imageUrl?: string;

@@ -4,6 +4,7 @@ import { autoInjectable } from "tsyringe";
 import { verifySuperAdmin } from "../../../middleware/superAdmin.middleware";
 import { ChangeQuotationSignerDTO } from "./dto/changeQuotationSigner.dto";
 import { QuotationController } from "./quotation.controller";
+import { requireQuotationMediaRead } from "./quotation-media";
 // DTOs & Middlewares
 import multer from "multer";
 import { NextAuthMiddleware } from "../../../middleware/nextAuth.middleware";
@@ -66,6 +67,7 @@ export class QuotationRouter {
       upload.any(),
       parseFormData,
       validateBody(CreateQuotationDTO),
+      requireQuotationMediaRead,
       this.quotationController.create,
     );
 
@@ -83,6 +85,7 @@ export class QuotationRouter {
       upload.any(),
       parseFormData,
       validateBody(UpdateQuotationDTO),
+      requireQuotationMediaRead,
       this.quotationController.update,
     );
 

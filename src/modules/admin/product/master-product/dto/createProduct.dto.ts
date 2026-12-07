@@ -104,6 +104,10 @@ export class CreatePriceTierDTO {
 
 export class CreateProductImageDTO {
   @IsOptional()
+  @IsString()
+  mediaAssetId?: string;
+
+  @IsOptional()
   @IsBoolean()
   isFeatured?: boolean = false;
 
@@ -142,6 +146,10 @@ export class CreateProductVideoDTO {
 }
 
 export class CreateProductDTO {
+  @IsOptional()
+  @IsArray()
+  variantImageEntries?: { variantIndex: number; attributeValueIds: string[]; fileIndex?: number; mediaAssetId?: string; altText?: string; isFeatured?: boolean }[];
+
   @IsNotEmpty()
   @IsString()
   name!: string;

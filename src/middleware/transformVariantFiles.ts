@@ -19,6 +19,9 @@ export const transformVariantFiles = (
 ) => {
   const files = req.files as unknown as MulterFiles;
 
+  // ML5B explicit file indices use the original flat Multer array.
+  if (req.body.variantImageEntries !== undefined) { next(); return; }
+
   if (files && files.variantImages && files.variantImages.length > 0) {
     const transformedFiles: TransformedVariantFiles = {};
 

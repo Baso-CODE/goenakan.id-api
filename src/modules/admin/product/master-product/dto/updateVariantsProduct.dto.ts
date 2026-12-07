@@ -28,6 +28,7 @@ export class UpdateProductVariantsDTO {
       _isDeleted?: boolean;
 
       fileIndex?: number;
+      mediaAssetId?: string;
     }[];
   }[];
 }

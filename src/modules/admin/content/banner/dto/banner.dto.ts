@@ -8,6 +8,13 @@ import {
 } from "class-validator";
 
 export class CreatePopupBannerDTO {
+  @IsOptional()
+  @IsString()
+  desktopMediaAssetId?: string;
+  @IsOptional()
+  @IsString()
+  mobileMediaAssetId?: string;
+
   @IsNotEmpty()
   @IsString()
   title!: string;
@@ -39,6 +46,13 @@ export class CreatePopupBannerDTO {
 }
 
 export class UpdatePopupBannerDTO {
+  @IsOptional()
+  @IsString()
+  desktopMediaAssetId?: string;
+  @IsOptional()
+  @IsString()
+  mobileMediaAssetId?: string;
+
   @IsOptional()
   @IsString()
   title?: string;

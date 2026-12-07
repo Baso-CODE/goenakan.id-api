@@ -52,7 +52,7 @@ export class PopupBannerController {
       // Kita perlu casting ke tipe Dictionary agar bisa akses key-nya
       const files = req.files as { [fieldname: string]: Express.Multer.File[] };
 
-      if (!files || !files["desktopImage"] || !files["mobileImage"]) {
+      if ((!files?.["desktopImage"] && body.desktopMediaAssetId === undefined) || (!files?.["mobileImage"] && body.mobileMediaAssetId === undefined)) {
         res
           .status(400)
           .json({ message: "Both Desktop and Mobile images are required" });
@@ -61,8 +61,8 @@ export class PopupBannerController {
 
       // Format ulang agar sesuai interface di Service
       const fileData = {
-        desktopImage: files["desktopImage"],
-        mobileImage: files["mobileImage"],
+        desktopImage: files?.["desktopImage"],
+        mobileImage: files?.["mobileImage"],
       };
 
       const result = await this.popupBannerService.createBanner(body, fileData);

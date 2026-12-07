@@ -4,6 +4,7 @@ import { autoInjectable } from "tsyringe";
 
 import { NextAuthMiddleware } from "../../../../middleware/nextAuth.middleware";
 import { autoVerifyPermission } from "../../../../middleware/permission.middleware";
+import { requireMediaReadWhenSelected } from "../../media-library/media-selection";
 import { PortfolioController } from "./portfolio.controller";
 
 const upload = multer({
@@ -55,6 +56,7 @@ export class PortfolioRouter {
     this.router.post(
       "/",
       upload.single("image"),
+      requireMediaReadWhenSelected("imageMediaAssetId"),
       this.portfolioController.createPortfolio,
     );
 
@@ -62,6 +64,7 @@ export class PortfolioRouter {
     this.router.patch(
       "/:id",
       upload.single("image"),
+      requireMediaReadWhenSelected("imageMediaAssetId"),
       this.portfolioController.updatePortfolio,
     );
 

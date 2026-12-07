@@ -6,6 +6,7 @@ import { autoInjectable } from "tsyringe";
 
 import { NextAuthMiddleware } from "../../../../middleware/nextAuth.middleware";
 import { autoVerifyPermission } from "../../../../middleware/permission.middleware";
+import { requireMediaReadWhenSelected } from "../../media-library/media-selection";
 import { validateBody } from "../../../../middleware/validation.middleware";
 import { PopupBannerController } from "./banner.controller";
 import { CreatePopupBannerDTO, UpdatePopupBannerDTO } from "./dto/banner.dto";
@@ -55,6 +56,7 @@ export class PopupBannerRouter {
         { name: "mobileImage", maxCount: 1 },
       ]),
       validateBody(CreatePopupBannerDTO),
+      requireMediaReadWhenSelected("desktopMediaAssetId", "mobileMediaAssetId"),
       this.popupBannerController.create,
     );
 
@@ -66,6 +68,7 @@ export class PopupBannerRouter {
         { name: "mobileImage", maxCount: 1 },
       ]),
       validateBody(UpdatePopupBannerDTO),
+      requireMediaReadWhenSelected("desktopMediaAssetId", "mobileMediaAssetId"),
       this.popupBannerController.update,
     );
 

@@ -5,6 +5,7 @@ import { SlugService } from "../../../../utils/genereateSlug";
 import { CloudinaryService } from "../../../cloudinary/cloudinary.service";
 import { PaginationService } from "../../../pagination/pagination.service";
 import { PrismaService } from "../../../prisma/prisma.service";
+import { resolveMediaSelection } from "../../media-library/media-selection";
 import { CreatePortfolioDTO } from "./dto/createPorfolio.dto";
 import { UpdatePortfolioDTO } from "./dto/updatePorfolio.dto";
 
@@ -72,8 +73,9 @@ export class PortfolioService {
   // ====================================================================
   // 3. CREATE PORTFOLIO - DEEPL AUTO TRANSLATION
   // ====================================================================
-  async createPortfolio(data: CreatePortfolioDTO, file: Express.Multer.File) {
-    if (!file) {
+  async createPortfolio(data: CreatePortfolioDTO, file: Express.Multer.File | undefined) {
+    const selectedMedia = await resolveMediaSelection(this.prisma, data.imageMediaAssetId, file, "portfolio image");
+    if (!file && !selectedMedia) {
       throw new ApiError("Portfolio image is required", 400);
     }
 
@@ -117,16 +119,16 @@ export class PortfolioService {
     };
 
     try {
-      if (!file.buffer) {
-        throw new ApiError(
-          "File buffer kosong. Pastikan Multer menggunakan memoryStorage().",
-          400,
-        );
+      if (selectedMedia) {
+        uploadResult = { secure_url: selectedMedia.url, public_id: selectedMedia.publicId };
+      } else {
+        if (!file?.buffer) {
+          throw new ApiError("File buffer kosong. Pastikan Multer menggunakan memoryStorage().", 400);
+        }
+        uploadResult = await this.cloudinary.upload(file, {
+          folder: "portfolios",
+        });
       }
-
-      uploadResult = await this.cloudinary.upload(file, {
-        folder: "portfolios",
-      });
     } catch (error) {
       console.error("🔥 CLOUDINARY UPLOAD ERROR:", error);
 
@@ -179,7 +181,7 @@ export class PortfolioService {
     } catch (error: any) {
       // Jika database gagal, bersihkan gambar baru.
       try {
-        await this.cloudinary.delete(uploadResult.public_id);
+        if (!selectedMedia) await this.cloudinary.delete(uploadResult.public_id);
       } catch (cleanupError) {
         console.warn("⚠️ Failed to cleanup portfolio image:", cleanupError);
       }
@@ -302,8 +304,9 @@ export class PortfolioService {
     // 3. CLOUDINARY UPLOAD
     // =====================================================
 
-    let imageUrl = existing.image;
-    let imageId = existing.imageId;
+    const selectedMedia = await resolveMediaSelection(this.prisma, data.imageMediaAssetId, file, "portfolio image");
+    let imageUrl = selectedMedia?.url ?? existing.image;
+    let imageId = selectedMedia?.publicId ?? existing.imageId;
 
     let newImagePublicId: string | null = null;
 

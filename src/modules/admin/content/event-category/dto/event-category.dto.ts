@@ -8,6 +8,10 @@ import {
 } from "class-validator";
 
 export class CreateEventCategoryDTO {
+  @IsOptional()
+  @IsString()
+  imageMediaAssetId?: string;
+
   @IsNotEmpty({ message: "Judul kategori event (ID) wajib diisi" })
   @IsString()
   title_id!: string;
@@ -34,6 +38,10 @@ export class CreateEventCategoryDTO {
 }
 
 export class UpdateEventCategoryDTO {
+  @IsOptional()
+  @IsString()
+  imageMediaAssetId?: string;
+
   @IsOptional()
   @IsString()
   title_id?: string;

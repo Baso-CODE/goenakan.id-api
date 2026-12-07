@@ -1,6 +1,16 @@
 import { IsNotEmpty, IsOptional, IsString } from "class-validator";
 
 export class CreateSuccessStoryDTO {
+  @IsOptional()
+  @IsString()
+  heroMediaAssetId?: string;
+  @IsOptional()
+  @IsString()
+  media1AssetId?: string;
+  @IsOptional()
+  @IsString()
+  media2AssetId?: string;
+
   @IsNotEmpty()
   @IsString()
   clientId!: string;
@@ -9,9 +19,9 @@ export class CreateSuccessStoryDTO {
   @IsString()
   titleId!: string;
 
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  heroImageUrl!: string;
+  heroImageUrl?: string;
 
   @IsOptional()
   @IsString()
@@ -31,6 +41,16 @@ export class CreateSuccessStoryDTO {
 }
 
 export class UpdateSuccessStoryDTO {
+  @IsOptional()
+  @IsString()
+  heroMediaAssetId?: string;
+  @IsOptional()
+  @IsString()
+  media1AssetId?: string;
+  @IsOptional()
+  @IsString()
+  media2AssetId?: string;
+
   @IsOptional()
   @IsString()
   clientId?: string;

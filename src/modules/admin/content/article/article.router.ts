@@ -6,6 +6,7 @@ import { NextAuthMiddleware } from "../../../../middleware/nextAuth.middleware";
 import { autoVerifyPermission } from "../../../../middleware/permission.middleware";
 import { UserController } from "../../user/userManagement.controller";
 import { ArticleController } from "./article.controller";
+import { requireMediaReadWhenSelected } from "../../media-library/media-selection";
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -83,6 +84,7 @@ export class ArticleRouter {
         { name: "coverFile", maxCount: 1 },
         { name: "coverMobileFile", maxCount: 1 },
       ]),
+      requireMediaReadWhenSelected("coverMediaAssetId", "coverMobileMediaAssetId"),
       this.articleController.createArticle,
     );
 
@@ -95,6 +97,7 @@ export class ArticleRouter {
         { name: "coverFile", maxCount: 1 },
         { name: "coverMobileFile", maxCount: 1 },
       ]),
+      requireMediaReadWhenSelected("coverMediaAssetId", "coverMobileMediaAssetId"),
       this.articleController.updateArticle,
     );
 

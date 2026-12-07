@@ -9,6 +9,10 @@ import {
 } from "class-validator";
 
 export class CreateBrandClientDTO {
+  @IsOptional()
+  @IsString()
+  logoMediaAssetId?: string;
+
   @IsNotEmpty({ message: "Nama client tidak boleh kosong" })
   @IsString()
   name!: string;

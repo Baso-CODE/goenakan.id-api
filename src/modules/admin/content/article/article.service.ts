@@ -11,6 +11,7 @@ import {
   firstTrackingVariantQuery,
 } from "../../product/master-product/product-tracking.helper";
 import { CreateArticleDTO, UpdateArticleDTO } from "./dto/article.dto";
+import { resolveMediaSelection } from "../../media-library/media-selection";
 
 @injectable()
 export class ArticleService {
@@ -48,6 +49,9 @@ export class ArticleService {
     coverFile?: Express.Multer.File,
     coverMobileFile?: Express.Multer.File,
   ) {
+    const desktopMedia = await resolveMediaSelection(this.prisma, data.coverMediaAssetId, coverFile, "desktop cover");
+    const mobileMedia = await resolveMediaSelection(this.prisma, data.coverMobileMediaAssetId, coverMobileFile, "mobile cover");
+
     const slug = this.slug.create(data.title);
 
     const existing = await this.prisma.article.findUnique({
@@ -109,8 +113,8 @@ export class ArticleService {
     // 2. UPLOAD COVER IMAGE DESKTOP
     // =====================================================
 
-    let coverImageUrl = data.coverImage;
-    let coverImagePublicId = data.coverImageId;
+    let coverImageUrl = desktopMedia?.url ?? data.coverImage;
+    let coverImagePublicId = desktopMedia?.publicId ?? data.coverImageId;
 
     if (coverImagePublicId === "null" || coverImagePublicId === "undefined") {
       coverImagePublicId = null;
@@ -149,8 +153,8 @@ export class ArticleService {
     // 3. UPLOAD COVER IMAGE MOBILE
     // =====================================================
 
-    let coverImageMobileUrl = data.coverImageMobile;
-    let coverImageMobilePublicId = data.coverImageMobileId;
+    let coverImageMobileUrl = mobileMedia?.url ?? data.coverImageMobile;
+    let coverImageMobilePublicId = mobileMedia?.publicId ?? data.coverImageMobileId;
 
     if (
       coverImageMobilePublicId === "null" ||
@@ -330,6 +334,9 @@ export class ArticleService {
       throw new ApiError("Article not found", 404);
     }
 
+    const desktopMedia = await resolveMediaSelection(this.prisma, data.coverMediaAssetId, coverFile, "desktop cover");
+    const mobileMedia = await resolveMediaSelection(this.prisma, data.coverMobileMediaAssetId, coverMobileFile, "mobile cover");
+
     const { productIds, tagIds } = data;
 
     // =====================================================
@@ -435,11 +442,11 @@ export class ArticleService {
     // 3. UPLOAD COVER IMAGES - CLOUDINARY
     // =====================================================
 
-    let coverImageUrl = existing.coverImage;
-    let coverImagePublicId = existing.coverImageId;
+    let coverImageUrl = desktopMedia?.url ?? existing.coverImage;
+    let coverImagePublicId = desktopMedia?.publicId ?? existing.coverImageId;
 
-    let coverImageMobileUrl = existing.coverImageMobile;
-    let coverImageMobilePublicId = existing.coverImageMobileId;
+    let coverImageMobileUrl = mobileMedia?.url ?? existing.coverImageMobile;
+    let coverImageMobilePublicId = mobileMedia?.publicId ?? existing.coverImageMobileId;
 
     // Catat ID gambar baru agar bisa dibersihkan
     // jika proses upload atau database gagal.

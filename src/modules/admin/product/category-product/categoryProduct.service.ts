@@ -6,6 +6,7 @@ import { SlugService } from "../../../../utils/genereateSlug";
 import { CloudinaryService } from "../../../cloudinary/cloudinary.service";
 import { PaginationService } from "../../../pagination/pagination.service";
 import { PrismaService } from "../../../prisma/prisma.service";
+import { resolveMediaSelection } from "../../media-library/media-selection";
 import { CreateProductCategoryDTO } from "./dto/createCategoryProduct.dto";
 import { UpdateProductCategoryDTO } from "./dto/updateCategoryProduct.dto";
 
@@ -160,8 +161,14 @@ export class ProductCategoryService {
     // 4. CLOUDINARY IMAGE UPLOAD
     // =====================================================
 
-    let imageUrl = data.image;
-    let imageId = data.imageId;
+    const selectedMedia = await resolveMediaSelection(
+      this.prisma, data.imageMediaAssetId, file, "product category image",
+    );
+    if (selectedMedia && (data.image !== undefined || data.imageId !== undefined)) {
+      throw new ApiError("Choose either image URL/public ID or Media Library", 400);
+    }
+    let imageUrl = selectedMedia?.url ?? data.image;
+    let imageId = selectedMedia?.publicId ?? data.imageId;
 
     let newImagePublicId: string | null = null;
 
@@ -440,9 +447,15 @@ export class ProductCategoryService {
     // =====================================================
 
     // Gunakan gambar existing sebagai default.
-    let imageUrl = data.image !== undefined ? data.image : existing.image;
+    const selectedMedia = await resolveMediaSelection(
+      this.prisma, data.imageMediaAssetId, file, "product category image",
+    );
+    if (selectedMedia && (data.image !== undefined || data.imageId !== undefined)) {
+      throw new ApiError("Choose either image URL/public ID or Media Library", 400);
+    }
+    let imageUrl = selectedMedia?.url ?? (data.image !== undefined ? data.image : existing.image);
 
-    let imageId = data.imageId !== undefined ? data.imageId : existing.imageId;
+    let imageId = selectedMedia?.publicId ?? (data.imageId !== undefined ? data.imageId : existing.imageId);
 
     let newImagePublicId: string | null = null;
 
