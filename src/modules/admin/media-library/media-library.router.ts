@@ -20,6 +20,9 @@ export class MediaLibraryRouter {
     this.router.use(autoVerifyPermission("media_asset", "read"));
     this.router.use((_req, res, next) => { res.setHeader("Cache-Control", "private, no-store"); next(); });
     this.router.get("/", this.list);
+    this.router.get("/classified", verifySuperAdmin, this.classified);
+    this.router.get("/import/preview", verifySuperAdmin, this.importPreview);
+    this.router.post("/import/selected", verifySuperAdmin, autoVerifyPermission("media_asset", "create"), this.importSelected);
     this.router.get("/:id/usage", verifySuperAdmin, this.usage);
     this.router.post("/", autoVerifyPermission("media_asset", "create"), (req, res, next) => {
       upload(req, res, (error) => {
@@ -32,6 +35,28 @@ export class MediaLibraryRouter {
     this.router.patch("/:id", autoVerifyPermission("media_asset", "update"), this.update);
     // No DELETE endpoint. Archiving does not remove the Cloudinary object.
   }
+
+  private importPreview = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const user = (req as Request & { user?: { id?: string } }).user;
+      if (!user?.id) throw new ApiError("Unauthorized", 401);
+      res.json(await this.service.importPreview(req.query, user.id));
+    }
+    catch (error) { next(error); }
+  };
+
+  private importSelected = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const user = (req as Request & { user?: { id?: string } }).user;
+      if (!user?.id) throw new ApiError("Unauthorized", 401);
+      res.json(await this.service.importSelected(req.body, user.id));
+    } catch (error) { next(error); }
+  };
+
+  private classified = async (req: Request, res: Response, next: NextFunction) => {
+    try { res.json(await this.service.classified(req.query)); }
+    catch (error) { next(error); }
+  };
 
   private usage = async (req: Request, res: Response, next: NextFunction) => {
     try { res.json({ data: await this.service.usage(String(req.params.id)) }); }

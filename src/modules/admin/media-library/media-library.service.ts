@@ -7,6 +7,10 @@ import { ApiError } from "../../../utils/api-error";
 import { CloudinaryService } from "../../cloudinary/cloudinary.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { inspectMediaUsage } from "./media-usage";
+import { previewExistingMedia } from "./import-preview";
+import { issueSelection } from "./import-selection";
+import { importSelectedMedia } from "./import-selected";
+import { listClassifiedMedia } from "./media-category";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_PIXELS = 40_000_000;
@@ -30,6 +34,19 @@ export class MediaLibraryService {
     private readonly prisma: PrismaService,
     private readonly cloudinary: CloudinaryService,
   ) {}
+
+  async importPreview(query: Record<string, unknown>, userId: string) {
+    const preview = await previewExistingMedia(this.prisma, query);
+    return { ...preview, data: preview.data.map(item => item.status === "ready" && item.metadata ? { ...item, selectionToken: issueSelection(userId, item.metadata) } : item) };
+  }
+
+  async importSelected(body: unknown, userId: string) {
+    return importSelectedMedia(this.prisma, body, userId);
+  }
+
+  async classified(query: Record<string, unknown>) {
+    return listClassifiedMedia(this.prisma, query);
+  }
 
   async usage(id: string) {
     return inspectMediaUsage(this.prisma, id);
