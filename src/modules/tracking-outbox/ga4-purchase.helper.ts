@@ -120,7 +120,6 @@ export function buildGA4Purchase(input: PurchaseInput) {
 
   return {
     client_id: clientId,
-    timestamp_micros: input.paidAt.getTime() * 1000,
 
     events: [
       {

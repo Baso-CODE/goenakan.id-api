@@ -4,10 +4,7 @@ import { buildGA4Purchase } from "./ga4-purchase.helper";
 
 import { hasExistingGA4Purchase } from "./ga4-purchase-idempotency.helper";
 
-import {
-  isWithinGA4EventWindow,
-  resolveCrmWhatsappAttribution,
-} from "./whatsapp-attribution.helper";
+import { resolveCrmWhatsappAttribution } from "./whatsapp-attribution.helper";
 
 interface EnqueueWhatsappPurchaseInput {
   orderId: string;
@@ -22,13 +19,13 @@ export async function enqueueWhatsappPurchase(
   // ==========================================
   // 1. VALIDATE EVENT TIMESTAMP
   // ==========================================
-  if (!isWithinGA4EventWindow(input.paidAt)) {
-    console.info(
-      `[GA4 WA PURCHASE SKIPPED] ${input.orderId}: invalid timestamp`,
-    );
+  // if (!isWithinGA4EventWindow(input.paidAt)) {
+  //   console.info(
+  //     `[GA4 WA PURCHASE SKIPPED] ${input.orderId}: invalid timestamp`,
+  //   );
 
-    return;
-  }
+  //   return;
+  // }
 
   // ==========================================
   // 2. GET SALES ORDER
