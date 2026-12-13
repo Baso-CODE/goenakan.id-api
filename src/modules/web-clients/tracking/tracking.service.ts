@@ -3,17 +3,16 @@ import { injectable } from "tsyringe";
 import { ApiError } from "../../../utils/api-error";
 import { PrismaService } from "../../prisma/prisma.service";
 import { CreateWhatsappClickDTO } from "./dto/whatsapp-click.dto";
+import {
+  matchesTrackingEmail,
+  matchesTrackingPhone,
+} from "./tracking-contact.util";
 
 @injectable()
 export class TrackingService {
   constructor(private readonly prisma: PrismaService) {}
 
   public async trackOrder(orderNumber: string, contactInfo: string) {
-    console.log(`\n========================================`);
-    console.log(`🔍 [TRACKING] Mencari Order Number: "${orderNumber}"`);
-    console.log(`🔍 [TRACKING] Kontak yang diinput: "${contactInfo}"`);
-    console.log(`========================================`);
-
     // 1. Ambil pesanan beserta relasi lengkap termasuk gambar dan varian produk
     const order = await this.prisma.order.findUnique({
       where: { orderNumber },
@@ -76,78 +75,50 @@ export class TrackingService {
     });
 
     if (!order) {
-      console.error(
-        `❌ [TRACKING ERROR] Order "${orderNumber}" tidak ditemukan.`,
-      );
       throw new ApiError(
         "Pesanan tidak ditemukan atau informasi kontak tidak cocok.",
         404,
       );
     }
 
-    // 2. Validasi Keamanan (Pencocokan Kontak)
-    let isValidContact = false;
-    const searchContact = contactInfo.toLowerCase().trim();
+    // 2. Validasi kontak pelanggan secara penuh.
 
-    if (order.client?.b2b?.phone) {
-      const dbPhone = order.client.b2b.phone.toLowerCase().trim();
-      if (dbPhone.includes(searchContact)) isValidContact = true;
+    let shippingPhone: unknown = null;
+
+    try {
+      const addressObj =
+        typeof order.shippingAddress === "string"
+          ? JSON.parse(order.shippingAddress)
+          : order.shippingAddress;
+
+      shippingPhone = addressObj?.phone ?? null;
+    } catch {
+      shippingPhone = null;
     }
 
-    if (!isValidContact && order.client?.b2c?.phone) {
-      const dbPhone = order.client.b2c.phone.toLowerCase().trim();
-      if (dbPhone.includes(searchContact)) isValidContact = true;
-    }
+    const allowedPhones = [
+      order.client?.b2b?.phone,
+      order.client?.b2c?.phone,
+      order.webOrder?.guestPhone,
+      order.webOrder?.profile?.phone,
+      order.webOrder?.profile?.picPhone,
+      shippingPhone,
+    ];
 
-    if (!isValidContact && order.webOrder) {
-      const guestEmail = order.webOrder.guestEmail?.toLowerCase().trim() || "";
-      const guestPhone = order.webOrder.guestPhone?.toLowerCase().trim() || "";
+    const allowedEmails = [order.webOrder?.guestEmail];
 
-      if (
-        (guestEmail && guestEmail === searchContact) ||
-        (guestPhone && guestPhone.includes(searchContact))
-      ) {
-        isValidContact = true;
-      }
+    const isValidPhone = allowedPhones.some((phone) =>
+      matchesTrackingPhone(contactInfo, phone),
+    );
 
-      if (!isValidContact && order.webOrder.profile) {
-        const profilePhone =
-          order.webOrder.profile.phone?.toLowerCase().trim() || "";
-        const picPhone =
-          order.webOrder.profile.picPhone?.toLowerCase().trim() || "";
+    const isValidEmail = allowedEmails.some((email) =>
+      matchesTrackingEmail(contactInfo, email),
+    );
 
-        if (
-          (profilePhone && profilePhone.includes(searchContact)) ||
-          (picPhone && picPhone.includes(searchContact))
-        ) {
-          isValidContact = true;
-        }
-      }
-    }
-
-    if (!isValidContact && order.shippingAddress) {
-      try {
-        const addressObj =
-          typeof order.shippingAddress === "string"
-            ? JSON.parse(order.shippingAddress)
-            : order.shippingAddress;
-
-        const addressPhone = addressObj?.phone?.toLowerCase().trim() || "";
-        if (addressPhone && addressPhone.includes(searchContact)) {
-          isValidContact = true;
-        }
-      } catch (e) {
-        // Abaikan
-      }
-    }
-
-    if (!isValidContact) {
-      console.error(
-        `🚨 [TRACKING SECURITY] Validasi GAGAL untuk kontak "${searchContact}".`,
-      );
+    if (!isValidPhone && !isValidEmail) {
       throw new ApiError(
         "Pesanan tidak ditemukan atau informasi kontak tidak cocok.",
-        403,
+        404,
       );
     }
 
@@ -185,7 +156,8 @@ export class TrackingService {
       dateOrder: order.dateOrder,
       status: order.status,
       totalAmount: order.totalAmount,
-      shippingAddress: formattedAddress, // Menggunakan alamat yang sudah dirapikan
+      currencyCode: order.currencyCode,
+      shippingAddress: formattedAddress,
 
       // Ringkasan Produk dengan detail gambar, harga, dan varian
       items: order.products.map((item) => {

@@ -22,6 +22,21 @@ const whatsappClickLimiter = rateLimit({
   },
 });
 
+const orderTrackingLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+
+  skipSuccessfulRequests: false,
+
+  message: {
+    success: false,
+    message: "Terlalu banyak percobaan pelacakan. Silakan coba lagi nanti.",
+  },
+});
+
 @injectable()
 export class TrackingRouter {
   private readonly router: Router = Router();
@@ -84,7 +99,11 @@ export class TrackingRouter {
     // POST /tracking
     // ==========================================
 
-    this.router.post("/", this.trackingController.trackOrder);
+    this.router.post(
+      "/",
+      orderTrackingLimiter,
+      this.trackingController.trackOrder,
+    );
   };
 
   getRouter(): Router {
