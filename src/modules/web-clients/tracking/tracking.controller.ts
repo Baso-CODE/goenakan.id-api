@@ -20,23 +20,38 @@ export class TrackingController {
    */
   trackOrder = async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const { orderNumber, contactInfo } = req.body;
+      res.setHeader("Cache-Control", "no-store");
 
-      // Validasi input dasar
-      if (!orderNumber || !contactInfo) {
+      const { orderNumber, contactInfo } = req.body ?? {};
+
+      if (typeof orderNumber !== "string" || typeof contactInfo !== "string") {
         return res.status(400).json({
           success: false,
-          message: "Nomor pesanan dan Email atau No HP wajib diisi.",
+          message: "Data pelacakan tidak valid.",
         });
       }
 
-      // Panggil Service untuk melacak data pesanan
+      const normalizedOrderNumber = orderNumber.trim();
+
+      const normalizedContactInfo = contactInfo.trim();
+
+      if (
+        !normalizedOrderNumber ||
+        !normalizedContactInfo ||
+        normalizedOrderNumber.length > 100 ||
+        normalizedContactInfo.length > 254
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Data pelacakan tidak valid.",
+        });
+      }
+
       const result = await this.trackingService.trackOrder(
-        orderNumber,
-        contactInfo,
+        normalizedOrderNumber,
+        normalizedContactInfo,
       );
 
-      // Kembalikan respons data pelacakan
       return res.status(200).json({
         success: true,
         message: "Data pelacakan berhasil ditemukan",
