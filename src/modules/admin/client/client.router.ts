@@ -79,6 +79,7 @@ export class ClientRouter {
     this.router.patch(
       "/:id",
       upload.single("logoFile"),
+      parseClientPics,
       this.clientController.updateClient,
     );
 

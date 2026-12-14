@@ -98,7 +98,8 @@ export class ProductTagController {
     try {
       const query = req.query as unknown as TagExportQuery;
 
-      const excelBuffer = await this.productTagService.exportTagsToExcel(query);
+      const isArticle = req.baseUrl.endsWith("/article-tags");
+      const excelBuffer = await this.productTagService.exportTagsToExcel(query, isArticle ? "Data Tags Article" : "Data Tags Product");
 
       res.setHeader(
         "Content-Type",
@@ -106,7 +107,7 @@ export class ProductTagController {
       );
       res.setHeader(
         "Content-Disposition",
-        'attachment; filename="data-tags-product-export.xlsx"',
+        isArticle ? 'attachment; filename="data-tags-article-export.xlsx"' : 'attachment; filename="data-tags-product-export.xlsx"',
       );
       res.send(excelBuffer);
     } catch (error) {

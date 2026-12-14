@@ -15,6 +15,9 @@ import { ClientType } from "./createClient.dto";
 export class UpdatePICDTO {
   @IsOptional()
   @IsString()
+  id?: string;
+  @IsOptional()
+  @IsString()
   prefix?: string;
 
   @IsOptional()
@@ -34,6 +37,13 @@ export class UpdatePICDTO {
 // UPDATE CLIENT DTO
 // ============================
 export class UpdateClientDTO {
+  @IsOptional()
+  @IsString()
+  picUpdateMode?: string;
+
+  @IsOptional()
+  @IsString()
+  originalPicIds?: string;
   @IsOptional()
   @IsEnum(ClientType)
   type?: ClientType;
