@@ -1,4 +1,5 @@
 import * as ExcelJS from "exceljs";
+import { Prisma } from "@prisma/client";
 import { injectable } from "tsyringe";
 
 import { ApiError } from "../../../../utils/api-error";
@@ -205,17 +206,32 @@ export class ProductTagService {
 
   // === HARD DELETE TAG ===
   async deleteTag(id: string) {
-    const existing = await this.prisma.tag.findUnique({
-      where: { id },
-    });
-    if (!existing) throw new ApiError("Tag not found", 404);
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const existing = await tx.tag.findUnique({ where: { id } });
+        if (!existing) throw new ApiError("Tag not found", 404);
 
-    // Prisma akan otomatis menghapus relasi (pivot table) ke Product jika ada
-    const deleted = await this.prisma.tag.delete({
-      where: { id },
-    });
-
-    return deleted;
+        // Never silently detach a tag from articles, products or groups.
+        const deleted = await tx.tag.deleteMany({
+          where: {
+            id,
+            articles: { none: {} },
+            products: { none: {} },
+            categories: { none: {} },
+          },
+        });
+        if (deleted.count !== 1) {
+          throw new ApiError("Tag masih digunakan oleh produk, artikel, atau grup tag. Lepaskan relasinya terlebih dahulu.", 409);
+        }
+        return existing;
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError &&
+          ["P2003", "P2034"].includes(error.code)) {
+        throw new ApiError("Relasi tag berubah atau masih digunakan. Muat ulang dan periksa kembali.", 409);
+      }
+      throw error;
+    }
   }
 
   // === GET ALL TAGS LIST (NO PAGINATION, FOR DROPDOWN/SELECT) ===
@@ -239,7 +255,7 @@ export class ProductTagService {
   }
 
   // === EXPORT TO EXCEL ===
-  async exportTagsToExcel(query: TagExportQuery): Promise<Buffer> {
+  async exportTagsToExcel(query: TagExportQuery, worksheetName = "Data Tags Product"): Promise<Buffer> {
     const { startDate, endDate } = query;
 
     // 1. MEMBANGUN KLAUSA WHERE PRISMA
@@ -272,7 +288,7 @@ export class ProductTagService {
 
     // 3. MEMBUAT WORKBOOK EXCEL DENGAN EXCELJS
     const workbook = new ExcelJS.Workbook();
-    const worksheet = workbook.addWorksheet("Data Tags Product");
+    const worksheet = workbook.addWorksheet(worksheetName);
 
     // Menentukan Kolom (Headers)
     worksheet.columns = [

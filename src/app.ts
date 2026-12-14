@@ -256,6 +256,7 @@ export default class App {
     this.app.use("/product-categories", producCategorytRouter.getRouter());
     this.app.use("/product-attributes", producAttributesRouter.getRouter());
     this.app.use("/product-tags", producTagRouter.getRouter());
+    this.app.use("/article-tags", producTagRouter.getArticleRouter());
     this.app.use("/supplier-cogs", supplierCogsRouter.getRouter());
     this.app.use("/products", producRouter.getRouter());
     this.app.use("/item-categories", itemCategoryRouter.getRouter());

@@ -101,6 +101,22 @@ export class ProductTagRouter {
     this.router.delete("/:id", this.productTagController.deleteTag);
   };
 
+  // ADR5: shared tag catalog, separate article authorization boundary.
+  getArticleRouter(): Router {
+    const router = Router();
+    router.use(this.nextAuthMiddleware.verifyNextAuthToken);
+    router.use(autoVerifyPermission("article", "read"));
+    router.get("/export/excel", this.productTagController.exportTags);
+    router.get("/list", this.productTagController.getTagList);
+    router.get("/categories", this.productTagController.getAllTagCategories);
+    router.get("/", this.productTagController.getAllTags);
+    router.get("/:id", this.productTagController.getTagById);
+    router.post("/", autoVerifyPermission("article", "create"), autoVerifyPermission("product_tag", "create"), validateBody(CreateTagDTO), this.productTagController.createTag);
+    router.patch("/:id", autoVerifyPermission("article", "update"), autoVerifyPermission("product_tag", "update"), validateBody(UpdateTagDTO), this.productTagController.updateTag);
+    router.delete("/:id", autoVerifyPermission("article", "delete"), autoVerifyPermission("product_tag", "delete"), this.productTagController.deleteTag);
+    return router;
+  }
+
   getRouter(): Router {
     return this.router;
   }
