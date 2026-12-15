@@ -4165,7 +4165,7 @@ export class ProductService {
           productVariants: firstTrackingVariantQuery,
 
           images: {
-            take: 1,
+            take: 2,
             orderBy: [{ isFeatured: "desc" }, { sortOrder: "asc" }],
           },
 
@@ -4252,12 +4252,15 @@ export class ProductService {
 
       // ✨ UBAH 2: Menghapus fallback /images/placeholder.jpg dan mengembalikan null
       const imageUrl = product.images.length > 0 ? product.images[0].url : null;
+      const nextImageUrl = product.images[1]?.url || null;
+      const secondaryImage = nextImageUrl && nextImageUrl !== imageUrl ? nextImageUrl : null;
 
       return {
         id: product.id,
         ...buildProductTrackingFields(product),
         name: productName,
         image: imageUrl,
+        secondaryImage,
 
         regularPrice: parseFloat(
           (calculatedRegularPrice * conversionRate).toFixed(2),
