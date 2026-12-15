@@ -23,6 +23,8 @@ import { CounterService } from "../../../utils/counter.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { hasExistingGA4Purchase } from "../../tracking-outbox/ga4-purchase-idempotency.helper";
 import { buildGA4Purchase } from "../../tracking-outbox/ga4-purchase.helper";
+import { captureWebsiteMetaAttribution, enqueueWebsiteMetaPurchase, hideWebsiteMetaContext } from "../../tracking-outbox/website-meta-purchase.helper";
+import type { CheckoutRequestContext } from "../../tracking-outbox/website-meta-purchase.helper";
 import { EmailService } from "../auth-client/email.service";
 import { CreateWebOrderDTO } from "./dto/web-order.dto";
 import {
@@ -84,7 +86,7 @@ export class WebOrderService {
       },
     });
     return orders.map(
-      ({ guestAccessTokenHash: _guestAccessTokenHash, ...order }) => order,
+      ({ guestAccessTokenHash: _guestAccessTokenHash, ...order }) => hideWebsiteMetaContext(order),
     );
   }
 
@@ -135,7 +137,7 @@ export class WebOrderService {
 
     const { guestAccessTokenHash: _guestAccessTokenHash, ...safeOrder } = order;
 
-    return safeOrder;
+    return hideWebsiteMetaContext(safeOrder);
   }
 
   async cancelOrder(profileId: string, orderId: string, reason: string) {
@@ -168,7 +170,7 @@ export class WebOrderService {
   }
 
   // === CREATE NEW ORDER (DENGAN KALKULASI TIER & PRICE MODIFIER ATRIBUT TEKS) ===
-  async createOrder(data: CreateWebOrderDTO, profileId: string | null) {
+  async createOrder(data: CreateWebOrderDTO, profileId: string | null, requestContext?: CheckoutRequestContext) {
     const { form, items, note, shippingCost } = data;
 
     const normalizedPrimaryPhone = normalizeClientPhone(form.phone);
@@ -443,9 +445,7 @@ export class WebOrderService {
         guestEmail: form.email,
         guestPhone: form.phone,
         customerNote: note || null,
-        attribution: data.attribution
-          ? (data.attribution as Prisma.InputJsonValue)
-          : Prisma.DbNull,
+        attribution: captureWebsiteMetaAttribution(data.attribution, requestContext) as Prisma.InputJsonValue,
 
         shippingAddress: {
           recipient: form.fullName,
@@ -477,7 +477,7 @@ export class WebOrderService {
       createdWebOrder;
 
     return {
-      ...safeWebOrder,
+      ...hideWebsiteMetaContext(safeWebOrder),
       guestAccessToken,
     };
   }
@@ -980,6 +980,15 @@ export class WebOrderService {
               skipDuplicates: true,
             });
           }
+
+          // GTR3: Meta is independent of GA4 eligibility and deduplication.
+          await enqueueWebsiteMetaPurchase(tx, {
+            webOrder,
+            clientId: clientIdToUse,
+            paidAt,
+            currencyCode,
+            orderIsTest: createdOrder.isTest,
+          });
 
           const updatedAttempt = await tx.webPaymentAttempt.updateMany({
             where: {

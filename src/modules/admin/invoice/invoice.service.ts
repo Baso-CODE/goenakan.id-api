@@ -7,7 +7,9 @@ import { PaginationService } from "../../pagination/pagination.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { hasExistingGA4Purchase } from "../../tracking-outbox/ga4-purchase-idempotency.helper";
 import { buildGA4Purchase } from "../../tracking-outbox/ga4-purchase.helper";
+import { enqueueWebsiteMetaPurchase } from "../../tracking-outbox/website-meta-purchase.helper";
 import { enqueueWhatsappPurchase } from "../../tracking-outbox/whatsapp-purchase.helper";
+import { enqueueWhatsappMetaPurchase } from "../../tracking-outbox/whatsapp-meta-purchase.helper";
 import { CrmPipelineSyncService } from "../crm/leads/crmPipelineSync.service";
 import { resolveDocumentSigner } from "../document-signer/document-signer.helper";
 import { OrderService } from "../order/order.service";
@@ -376,6 +378,8 @@ export class InvoiceService {
                     id: true,
                     orderNumber: true,
                     attribution: true,
+                    guestEmail: true,
+                    guestPhone: true,
                     subtotal: true,
                     currencyCode: true,
                     shippingCost: true,
@@ -497,6 +501,17 @@ export class InvoiceService {
           Boolean(order.webOrderId) &&
           Boolean(order.webOrder);
 
+        // GTR3: first paid website invoice, independent of GA4.
+        if (isWebsiteOrder && order?.webOrder && !previousPaidInvoice && order.salesCategory === "SALES") {
+          await enqueueWebsiteMetaPurchase(tx, {
+            webOrder: order.webOrder,
+            clientId: order.clientId,
+            paidAt: paidDate,
+            currencyCode: order.currencyCode,
+            orderIsTest: order.isTest,
+          });
+        }
+
         if (isWebsiteOrder && order?.webOrder && !previousPaidInvoice) {
           // ==========================================
           // GA4 PURCHASE v1.7
@@ -613,6 +628,7 @@ export class InvoiceService {
           !order.webOrderId &&
           order.purchaseChannel?.slug === "whatsapp"
         ) {
+          await enqueueWhatsappMetaPurchase(tx, { orderId: order.id, paidAt: paidDate });
           await enqueueWhatsappPurchase(tx, {
             orderId: order.id,
 

@@ -7,6 +7,8 @@ import {
   GA4MeasurementService,
   TrackingPermanentError,
 } from "./ga4-measurement.service";
+import { isMetaCapiEnabled } from "./meta-capi-config";
+import { MetaPermanentError, sendMetaPurchase } from "./meta-capi.sender";
 
 @injectable()
 export class TrackingOutboxWorker {
@@ -58,15 +60,16 @@ export class TrackingOutboxWorker {
     }
 
     try {
-      if (event.destination !== "GA4") {
+      if (event.destination === "GA4") {
+        const payload = event.payload as unknown as GA4EventPayload;
+        await this.ga4.send(payload);
+      } else if (event.destination === "META" && event.eventName === "purchase") {
+        await sendMetaPurchase(event.payload);
+      } else {
         throw new TrackingPermanentError(
           `Destination ${event.destination} belum didukung`,
         );
       }
-
-      const payload = event.payload as unknown as GA4EventPayload;
-
-      await this.ga4.send(payload);
 
       await this.prisma.trackingOutbox.updateMany({
         where: {
@@ -85,7 +88,7 @@ export class TrackingOutboxWorker {
 
       console.log(`[TRACKING] SENT ${event.eventKey}`);
     } catch (error) {
-      const permanent = error instanceof TrackingPermanentError;
+      const permanent = error instanceof TrackingPermanentError || error instanceof MetaPermanentError;
 
       const retryCount = event.retryCount + 1;
 
@@ -122,6 +125,8 @@ export class TrackingOutboxWorker {
 
     const events = await this.prisma.trackingOutbox.findMany({
       where: {
+        // Disabled Meta rows stay queued and cannot starve GA4.
+        ...(isMetaCapiEnabled() ? {} : { destination: { not: "META" } }),
         OR: [
           {
             status: "PENDING",
