@@ -3,6 +3,7 @@ import { injectable } from "tsyringe";
 
 import { PrismaService } from "../../prisma/prisma.service";
 import { WebOrderService } from "./web-order.service";
+import { hideWebsiteMetaContext } from "../../tracking-outbox/website-meta-purchase.helper";
 
 @injectable()
 export class WebOrderController {
@@ -74,6 +75,12 @@ export class WebOrderController {
       const newOrder = await this.orderService.createOrder(
         orderData,
         profileId,
+        {
+          ip: req.ip,
+          userAgent: req.get("user-agent"),
+          origin: req.get("origin"),
+          referer: req.get("referer"),
+        },
       );
 
       res.status(201).json({
@@ -171,7 +178,7 @@ export class WebOrderController {
 
       res.status(200).json({
         success: true,
-        data: result,
+        data: hideWebsiteMetaContext(result),
         message: "Pesanan berhasil dibatalkan",
       });
     } catch (error) {
