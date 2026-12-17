@@ -3,11 +3,13 @@ import type { PrismaService } from "../../prisma/prisma.service";
 import { ApiError } from "../../../utils/api-error";
 import { collectImportCandidates, withImportScan } from "./import-preview";
 import { groupsForAsset, matchesCategory, MAX_CLASSIFIED_ASSETS, parseCategoryQuery } from "./media-category-policy";
+import { mediaListOptions } from "./media-list-options";
 
 // Separate from the normal list: no Cloudinary network call, usage/private scan,
 // filesystem changes, or write operations. The existing picker is unaffected.
 export async function listClassifiedMedia(prisma: PrismaService, query: Record<string, unknown>) {
   const input = parseCategoryQuery(query);
+  const options = mediaListOptions(query);
   return withImportScan(async deadline => {
     try {
       const check = () => { if (Date.now() >= deadline) throw new ApiError("Category scan time budget exceeded; use the standard Media Library view", 503); };
@@ -15,12 +17,12 @@ export async function listClassifiedMedia(prisma: PrismaService, query: Record<s
       if (!cloudName) throw new ApiError("Cloudinary configuration unavailable", 503);
       const where: Prisma.MediaAssetWhereInput = {
         archivedAt: input.status === "archived" ? { not: null } : null,
-        ...(input.q ? { OR: [{ originalName: { contains: input.q } }, { altText: { contains: input.q } }] } : {}),
+        ...options.where,
       };
       // Read only IDs/identity first, not every asset's full metadata. Bound memory
       // and reject an oversized query instead of returning silently truncated totals.
       check();
-      const identities = await prisma.mediaAsset.findMany({ where, select: { id: true, publicId: true, url: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: MAX_CLASSIFIED_ASSETS + 1 });
+      const identities = await prisma.mediaAsset.findMany({ where, select: { id: true, publicId: true, url: true }, orderBy: options.orderBy, take: MAX_CLASSIFIED_ASSETS + 1 });
       if (identities.length > MAX_CLASSIFIED_ASSETS) throw new ApiError("Category view limit exceeded; narrow your search or use the standard Media Library view", 503);
       check();
       const collected = identities.length ? await collectImportCandidates(prisma, cloudName, deadline) : { candidates: [], scannedRows: 0, unsupportedReferences: 0 };

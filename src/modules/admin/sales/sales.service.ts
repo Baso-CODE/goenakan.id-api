@@ -1,4 +1,5 @@
 import { injectable } from "tsyringe";
+import { salesTeamQuery } from "./sales-team-query";
 
 import * as ExcelJS from "exceljs";
 
@@ -22,6 +23,15 @@ export class SalesService {
     private readonly pagination: PaginationService,
     private readonly cloudinary: CloudinaryService,
   ) {}
+
+  async getSalesTeamUsers(query: Record<string, unknown>) {
+    const { page, take, where } = salesTeamQuery(query);
+    const [data, total] = await this.prisma.$transaction([
+      this.prisma.user.findMany({ where, skip: (page - 1) * take, take, orderBy: [{ name: "asc" }, { id: "asc" }], select: { id: true, name: true, email: true, phone: true, createdAt: true, emailVerified: true, role: { select: { name: true } } } }),
+      this.prisma.user.count({ where }),
+    ]);
+    return { data: data.map(({ emailVerified, ...user }) => ({ ...user, verified: Boolean(emailVerified) })), meta: { page, take, total, totalPages: Math.max(1, Math.ceil(total / take)) } };
+  }
 
   // === CREATE SALES ===
   async createSales(data: CreateSalesDTO, file?: Express.Multer.File) {

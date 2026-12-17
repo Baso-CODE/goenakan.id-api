@@ -6,7 +6,7 @@ export type MediaIdentity = { publicId: string; url: string };
 export const MAX_CLASSIFIED_ASSETS = 10_000;
 
 export function parseCategoryQuery(query: Record<string, unknown>) {
-  if (Object.keys(query).some(key => !["category", "page", "limit", "q", "status"].includes(key))) throw new ApiError("Unknown category query field", 400);
+  if (Object.keys(query).some(key => !["category", "page", "limit", "q", "status", "format", "sort"].includes(key))) throw new ApiError("Unknown category query field", 400);
   const category = query.category ?? "all";
   if (typeof category !== "string" || (category !== "all" && category !== "unclassified" && !Object.prototype.hasOwnProperty.call(SOURCE_GROUPS, category))) throw new ApiError("Invalid media category", 400);
   const status = query.status ?? "active";

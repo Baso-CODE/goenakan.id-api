@@ -3,6 +3,7 @@ import { ApiError } from '../../../utils/api-error';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { USAGE_SOURCES } from './usage-sources';
 import { referenceNeedles, usageSummary, MATCH_LIMIT, type UsageMatch } from './usage-policy';
+import { editorialUsageRecords } from './usage-records';
 
 // SQL identifiers originate only from the schema-derived, checked-in registry.
 function identifier(value: string) {
@@ -50,7 +51,14 @@ export async function inspectMediaUsage(prisma: PrismaService, id: string) {
           ) AS matched_rows`);
         const n = Number(result[0]?.total);
         if (!Number.isSafeInteger(n) || n < 0 || n > MATCH_LIMIT + 1) throw new Error('Unexpected usage count');
-        if (n) matches.push({ model: source.model, records: Math.min(n, MATCH_LIMIT), capped: n > MATCH_LIMIT });
+        if (n) {
+          const match: UsageMatch = { model: source.model, records: Math.min(n, MATCH_LIMIT), capped: n > MATCH_LIMIT };
+          if (Date.now() - start < MAX_SCAN_MS) {
+            try { match.details = await editorialUsageRecords(prisma, source.model, identifier(source.table), predicates); }
+            catch { match.detailsUnavailable = true; }
+          } else { match.detailsUnavailable = true; }
+          matches.push(match);
+        }
         scanned++;
       } catch {
         // Never turn a database/schema failure into a zero-reference result.
