@@ -1,5 +1,6 @@
 export type AssetIdentity = { id: string; url: string; publicId: string; archivedAt: Date | null };
-export type UsageMatch = { model: string; records: number; capped: boolean };
+import type { UsageRecord } from "./usage-records";
+export type UsageMatch = { model: string; records: number; capped: boolean; details?: UsageRecord[]; detailsUnavailable?: boolean };
 export const MATCH_LIMIT = 100;
 
 // Literal needles, not LIKE patterns. Include common URL and JSON encodings.

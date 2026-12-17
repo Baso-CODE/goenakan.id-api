@@ -40,6 +40,9 @@ export class SalesRouter {
     // === GET ALL SALES ===
     this.router.get("/", this.salesController.getAllSales);
 
+    // Account-based sales directory; keep legacy Sales records for existing workflows.
+    this.router.get("/team-users", this.salesController.getSalesTeamUsers);
+
     // === GET ALL FOR ORDER ===
     this.router.get("/order", this.salesController.getAllSalesForOrder);
 

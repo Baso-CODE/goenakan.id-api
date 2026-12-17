@@ -11,6 +11,7 @@ import { previewExistingMedia } from "./import-preview";
 import { issueSelection } from "./import-selection";
 import { importSelectedMedia } from "./import-selected";
 import { listClassifiedMedia } from "./media-category";
+import { mediaListOptions } from "./media-list-options";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_PIXELS = 40_000_000;
@@ -52,25 +53,22 @@ export class MediaLibraryService {
     return inspectMediaUsage(this.prisma, id);
   }
 
-  async list(query: { page?: unknown; limit?: unknown; q?: unknown; status?: unknown }) {
+  async list(query: { page?: unknown; limit?: unknown; q?: unknown; status?: unknown; format?: unknown; sort?: unknown }) {
     const page = positiveInteger(query.page, 1, 10000);
     const limit = positiveInteger(query.limit, 24, 60);
-    if (query.q !== undefined && (typeof query.q !== "string" || query.q.length > 100)) {
-      throw new ApiError("Invalid search query", 400);
-    }
-    const q = typeof query.q === "string" ? query.q.trim() : "";
+    const options = mediaListOptions(query);
     const status = query.status ?? "active";
     if (status !== "active" && status !== "archived") {
       throw new ApiError("Invalid media status", 400);
     }
     const where: Prisma.MediaAssetWhereInput = {
       archivedAt: status === "archived" ? { not: null } : null,
-      ...(q ? { OR: [{ originalName: { contains: q } }, { altText: { contains: q } }] } : {}),
+      ...options.where,
     };
     const [data, total] = await this.prisma.$transaction([
       this.prisma.mediaAsset.findMany({
         where, skip: (page - 1) * limit, take: limit,
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        orderBy: options.orderBy,
       }),
       this.prisma.mediaAsset.count({ where }),
     ]);

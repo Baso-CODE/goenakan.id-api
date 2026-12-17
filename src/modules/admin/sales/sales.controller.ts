@@ -11,6 +11,12 @@ export class SalesController {
     private readonly cloudinaryService: CloudinaryService,
   ) {}
 
+  getSalesTeamUsers = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      res.json(await this.salesService.getSalesTeamUsers(req.query));
+    } catch (error) { next(error); }
+  };
+
   // === CREATE SALES ===
   createSales = async (req: Request, res: Response, next: NextFunction) => {
     try {

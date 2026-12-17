@@ -63,7 +63,7 @@ export class MediaLibraryRouter {
     catch (error) { next(error); }
   };
   private list = async (req: Request, res: Response, next: NextFunction) => {
-    try { res.json(await this.service.list({ page: req.query.page, limit: req.query.limit, q: req.query.q, status: req.query.status })); } catch (error) { next(error); }
+    try { res.json(await this.service.list({ page: req.query.page, limit: req.query.limit, q: req.query.q, status: req.query.status, format: req.query.format, sort: req.query.sort })); } catch (error) { next(error); }
   };
   private create = async (req: Request, res: Response, next: NextFunction) => {
     try {
