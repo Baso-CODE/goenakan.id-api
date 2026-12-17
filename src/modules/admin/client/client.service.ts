@@ -17,6 +17,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { ClientType, CreateClientDTO } from "./dto/createClient.dto";
 import { ClientListQueryDTO } from "./dto/queryExportClient.dto";
 import { UpdateClientDTO } from "./dto/updateClient.dto";
+import { buildClientPicMutation, normalizeNewClientPics } from "./client-pic-integrity";
 
 @injectable()
 export class ClientService {
@@ -134,6 +135,11 @@ export class ClientService {
           if (!data.companyName?.trim()) {
             throw new ApiError("Nama perusahaan B2B wajib diisi.", 400);
           }
+          const departmentId = data.departmentId?.trim();
+          if (!departmentId || !(await tx.department.findUnique({ where: { id: departmentId }, select: { id: true } }))) {
+            throw new ApiError("Departemen tidak valid.", 400);
+          }
+          const normalizedPics = normalizeNewClientPics(data.pics);
           const identityKey = phoneNormalized
             ? buildB2BIdentityKey(data.companyName, data.phone)
             : null;
@@ -158,7 +164,7 @@ export class ClientService {
               b2b: {
                 create: {
                   companyName: data.companyName!,
-                  departmentId: data.departmentId!,
+                  departmentId,
                   phone: data.phone?.trim() || null,
                   identityKey,
                   email: data.email ?? "",
@@ -172,15 +178,8 @@ export class ClientService {
                   postalCode: data.postalCode ?? "",
                   fullAddress: data.fullAddress ?? "",
 
-                  pics: data.pics?.length
-                    ? {
-                        create: data.pics.map((pic) => ({
-                          prefix: pic.prefix ?? "",
-                          name: pic.name ?? "",
-                          email: pic.email ?? null,
-                          phone: pic.phone ?? null,
-                        })),
-                      }
+                  pics: normalizedPics?.length
+                    ? { create: normalizedPics }
                     : undefined,
 
                   brandClients: brandCreateInput,
@@ -413,8 +412,19 @@ export class ClientService {
       }
 
       console.log("💾 [PRISMA] Menyimpan pembaruan data B2B ke database...");
-      const updatedClient = await this.prisma.client
-        .update({
+      const updatedClient = await this.prisma.$transaction(async (tx) => {
+        const currentB2B = await tx.clientB2B.findUnique({ where: { id }, select: { departmentId: true } });
+        if (!currentB2B) throw new ApiError("Client B2B tidak ditemukan.", 404);
+        const departmentId = data.departmentId === undefined ? currentB2B.departmentId : data.departmentId;
+        if (typeof departmentId !== "string" || !departmentId.trim() || !(await tx.department.findUnique({ where: { id: departmentId }, select: { id: true } }))) {
+          throw new ApiError("Departemen tidak valid.", 400);
+        }
+        const currentPics = await tx.clientB2BPIC.findMany({
+          where: { clientB2BId: id },
+          include: { _count: { select: { orders: true, quotations: true, replacementOrders: true } } },
+        });
+        const picMutation = buildClientPicMutation(currentPics, data.pics, data.picUpdateMode, data.originalPicIds);
+        return tx.client.update({
           where: { id },
           data: {
             joinedDate: parsedJoinedDate ?? existing.joinedDate,
@@ -422,7 +432,7 @@ export class ClientService {
             b2b: {
               update: {
                 companyName: data.companyName ?? existing.b2b?.companyName,
-                departmentId: data.departmentId ?? existing.b2b?.departmentId,
+                departmentId,
                 phone: nextPhone || null,
                 identityKey,
 
@@ -437,27 +447,21 @@ export class ClientService {
                 postalCode: data.postalCode ?? existing.b2b?.postalCode,
                 fullAddress: data.fullAddress ?? existing.b2b?.fullAddress,
 
-                pics: Array.isArray(data.pics)
-                  ? {
-                      deleteMany: {},
-                      create: data.pics.map((pic: any) => ({
-                        prefix: pic.prefix ?? "",
-                        name: pic.name ?? "",
-                        email: pic.email ?? null,
-                        phone: pic.phone ?? null,
-                      })),
-                    }
-                  : undefined,
+                pics: picMutation,
 
                 brandClients: brandOperation,
               },
             },
           },
           include: {
-            b2b: { include: { pics: true, brandClients: true } },
+            b2b: { include: { department: true, pics: true, brandClients: true } },
           },
-        })
+        });
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
         .catch((error: unknown) => {
+          if (error instanceof Prisma.PrismaClientKnownRequestError && ["P2025", "P2003", "P2034"].includes(error.code)) {
+            throw new ApiError("Relasi Client berubah atau masih digunakan. Muat ulang data sebelum menyimpan.", 409);
+          }
           if (
             error instanceof Prisma.PrismaClientKnownRequestError &&
             error.code === "P2002"

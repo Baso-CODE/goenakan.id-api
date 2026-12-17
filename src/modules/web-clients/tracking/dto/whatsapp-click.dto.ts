@@ -67,6 +67,16 @@ export class WhatsappAttributionDTO {
   @IsString()
   @MaxLength(100)
   ga_session_id?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  fbp?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  fbc?: string | null;
 }
 
 export class CreateWhatsappClickDTO {

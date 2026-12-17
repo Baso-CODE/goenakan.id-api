@@ -3,6 +3,7 @@ import { injectable } from "tsyringe";
 import { ApiError } from "../../../utils/api-error";
 import { PrismaService } from "../../prisma/prisma.service";
 import { CreateWhatsappClickDTO } from "./dto/whatsapp-click.dto";
+import { resolveWhatsappMetaSignals } from "../../tracking-outbox/whatsapp-meta-attribution.helper";
 import {
   matchesTrackingEmail,
   matchesTrackingPhone,
@@ -245,6 +246,7 @@ export class TrackingService {
         const value = visit.params?.[key];
 
         if (typeof value === "string" && value.trim()) {
+          if (key === "fbclid" && value.length > 500) continue;
           params[key] = value.slice(0, 500);
         }
       }
@@ -278,6 +280,8 @@ export class TrackingService {
       ga_client_id: data.attribution.ga_client_id ?? null,
       ga_session_id: data.attribution.ga_session_id ?? null,
     };
+    const meta = resolveWhatsappMetaSignals({ ...attribution, fbp: data.attribution.fbp, fbc: data.attribution.fbc }, new Date());
+    const storedAttribution = { ...attribution, fbp: meta.fbp ?? null, fbc: meta.fbc ?? null };
 
     // 2. Pastikan tidak menerima query string pada page_path.
     if (
@@ -299,7 +303,7 @@ export class TrackingService {
           code: data.code,
           pagePath: data.page_path,
           ctaName: data.cta_name,
-          attribution: attribution as Prisma.InputJsonValue,
+          attribution: storedAttribution as Prisma.InputJsonValue,
         },
       });
     } catch (error) {

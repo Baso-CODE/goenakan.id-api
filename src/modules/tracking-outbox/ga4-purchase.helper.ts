@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 
 import { getGA4CustomizationFields } from "./ga4-customization.helper";
+import { resolvePurchaseItemIdentity } from "./purchase-item-identity.helper";
 
 type GA4Attribution = {
   ga_client_id?: string | null;
@@ -8,7 +9,7 @@ type GA4Attribution = {
 };
 
 type PurchaseItem = {
-  productId: string;
+  productId?: string | null;
   variantId?: string | null;
   productName: string;
   quantity: number;
@@ -47,17 +48,22 @@ export function buildGA4Purchase(input: PurchaseInput) {
   // BUILD PURCHASE ITEMS
   // ==========================================
 
-  const items = input.items.map((item) => {
+  const items = input.items.flatMap((item) => {
+    const identity = resolvePurchaseItemIdentity(item);
+    if (!identity) return [];
+
     const customizationFields = getGA4CustomizationFields(item.customization);
 
-    return {
-      item_id: item.variantId || item.productId,
+    return [{
+      item_id: identity.itemId,
+      ...(identity.variantId ? { item_variant: identity.variantId } : {}),
+      ...(identity.productId ? { item_group_id: identity.productId } : {}),
       item_name: item.productName,
       quantity: item.quantity,
       price: Number(item.price),
 
       ...customizationFields,
-    };
+    }];
   });
 
   // ==========================================
