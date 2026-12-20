@@ -6,6 +6,7 @@ import { htmlImageSources, parseLegacyImage, positiveInt, FORMATS } from "./lega
 import { referenceNeedles } from "./usage-policy";
 import { USAGE_SOURCES } from "./usage-sources";
 import { PUBLIC_IMPORT_SOURCES } from "./import-preview-sources";
+import { contentSourceFilter, MAX_CONTENT_CANDIDATES, type ContentSearchScope } from "./media-content-search";
 import { baseResult, filterCandidates, parsePreviewQuery, sourceGroup, suspiciousNamespace, type Candidate, type PreviewResult } from "./import-preview-policy";
 
 const MAX_ROWS = 100_000;
@@ -30,12 +31,14 @@ function identifier(value: string) {
 
 // Read every allowlisted public source before filtering to retain cross-module
 // classifications and detect inconsistent identity/version references.
-export async function collectImportCandidates(prisma: PrismaService, cloudName: string, deadline: number) {
+export async function collectImportCandidates(prisma: PrismaService, cloudName: string, deadline: number, contentSearch?: ContentSearchScope) {
   const delegates = prisma as unknown as Record<string, Delegate>;
   const candidates = new Map<string, Candidate>();
   let scannedRows = 0, unsupportedReferences = 0;
   for (const source of PUBLIC_IMPORT_SOURCES) {
     const group = sourceGroup(source.model);
+    if (contentSearch && contentSearch.group !== "all" && contentSearch.group !== group) continue;
+    const where = contentSearch ? { AND: [source.where ?? {}, contentSourceFilter(source.model, contentSearch.q)] } : source.where ?? {};
     const select: Record<string, boolean> = { id: true };
     for (const field of source.fields) {
       select[field.url] = true;
@@ -45,7 +48,7 @@ export async function collectImportCandidates(prisma: PrismaService, cloudName: 
     let cursor: string | number | undefined;
     for (;;) {
       budget(deadline);
-      const rows = await delegates[source.model].findMany({ where: source.where ?? {}, select, orderBy: { id: "asc" }, take: PAGE_SIZE, ...(cursor !== undefined ? { cursor: { id: cursor }, skip: 1 } : {}) });
+      const rows = await delegates[source.model].findMany({ where, select, orderBy: { id: "asc" }, take: PAGE_SIZE, ...(cursor !== undefined ? { cursor: { id: cursor }, skip: 1 } : {}) });
       for (const row of rows) {
         if (typeof row.id !== "string" && typeof row.id !== "number") throw new Error("Unexpected public source ID type");
         if (++scannedRows > MAX_ROWS) throw new ApiError("Preview row limit exceeded; administrator review required", 503);
@@ -70,6 +73,7 @@ export async function collectImportCandidates(prisma: PrismaService, cloudName: 
               if (!old.models.includes(source.model)) old.models.push(source.model);
             } else {
               candidates.set(key, { publicId: parsed.publicId, url: parsed.url, altText, groups: [group], models: [source.model], references: 1, conflict });
+              if (contentSearch && candidates.size > MAX_CONTENT_CANDIDATES) throw new ApiError("Too many matching images; narrow the content title or choose a source", 400);
               if (candidates.size > MAX_CANDIDATES) throw new ApiError("Preview candidate limit exceeded; administrator review required", 503);
             }
           }
