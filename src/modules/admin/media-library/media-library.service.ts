@@ -11,7 +11,7 @@ import { previewExistingMedia } from "./import-preview";
 import { issueSelection } from "./import-selection";
 import { importSelectedMedia } from "./import-selected";
 import { listClassifiedMedia } from "./media-category";
-import { mediaListOptions } from "./media-list-options";
+import { mediaListOptions, type MediaListFilters } from "./media-list-options";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const MAX_PIXELS = 40_000_000;
@@ -53,7 +53,7 @@ export class MediaLibraryService {
     return inspectMediaUsage(this.prisma, id);
   }
 
-  async list(query: { page?: unknown; limit?: unknown; q?: unknown; status?: unknown; format?: unknown; sort?: unknown }) {
+  async list(query: MediaListFilters & { page?: unknown; limit?: unknown; status?: unknown }) {
     const page = positiveInteger(query.page, 1, 10000);
     const limit = positiveInteger(query.limit, 24, 60);
     const options = mediaListOptions(query);
