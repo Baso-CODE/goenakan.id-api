@@ -13,6 +13,8 @@ import {
 import { injectable } from "tsyringe";
 import { coreApi, snap } from "../../../lib/midtrans";
 import { ApiError } from "../../../utils/api-error";
+import { SHIPPING_ADDRESS_ERROR_PREFIX, shippingAddressIssueMessage, validateCheckoutAddress } from "../../../utils/shipping-address";
+import { isPositiveIntegerQuantity, minimumFromTiers, minimumOrderQuantityError } from "../../../utils/minimum-order-quantity";
 import {
   buildB2BIdentityKey,
   buildB2CIdentityKey,
@@ -171,7 +173,26 @@ export class WebOrderService {
 
   // === CREATE NEW ORDER (DENGAN KALKULASI TIER & PRICE MODIFIER ATRIBUT TEKS) ===
   async createOrder(data: CreateWebOrderDTO, profileId: string | null, requestContext?: CheckoutRequestContext) {
-    const { form, items, note, shippingCost } = data;
+    const { form: rawForm, items, note, shippingCost } = data;
+    const address = validateCheckoutAddress(rawForm);
+    if (address.issues.length) {
+      throw new ApiError(SHIPPING_ADDRESS_ERROR_PREFIX + shippingAddressIssueMessage(address.issues), 400);
+    }
+    const form = {
+      ...address.values,
+      fullName: address.values.recipient,
+      email: address.values.email || undefined,
+      address: address.values.fullAddress,
+    };
+
+    // The create route accepts both guest and signed-in requests.
+    // Validate quantities even when clients bypass the storefront.
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new ApiError("Pesanan harus berisi minimal satu produk.", 400);
+    }
+    if (items.some((item) => !item || !isPositiveIntegerQuantity(item.quantity))) {
+      throw new ApiError("Jumlah produk harus berupa bilangan bulat positif.", 400);
+    }
 
     const normalizedPrimaryPhone = normalizeClientPhone(form.phone);
     if (!normalizedPrimaryPhone) {
@@ -305,6 +326,10 @@ export class WebOrderService {
             );
           }
 
+          if (dbVariant.productId !== dbProduct.id) {
+            throw new ApiError("Varian tidak sesuai dengan produk yang dipilih.", 400);
+          }
+
           if (isAir && dbVariant.priceAir) {
             actualPrice = Number(dbVariant.priceAir);
           } else {
@@ -335,6 +360,15 @@ export class WebOrderService {
             }));
           }
         }
+
+        // The DB-derived minimum applies per configured order line, before
+        // generating an order number, creating the order or starting payment.
+        const moqError = minimumOrderQuantityError(
+          item.quantity,
+          minimumFromTiers(activeTiers),
+          productName,
+        );
+        if (moqError) throw new ApiError(moqError, 400);
 
         const matchedTier = activeTiers.find(
           (tier) => item.quantity >= tier.minQuantity,
@@ -619,6 +653,7 @@ export class WebOrderService {
               addressData.city,
               addressData.province,
               addressData.postalCode,
+              addressData.country,
             ]
               .filter(Boolean)
               .join(", ") || "-";

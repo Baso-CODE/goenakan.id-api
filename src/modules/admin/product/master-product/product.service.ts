@@ -1,6 +1,7 @@
 import * as ExcelJS from "exceljs";
 import { injectable } from "tsyringe";
 import { ApiError } from "../../../../utils/api-error";
+import { resolveMinimumOrderQuantity } from "../../../../utils/minimum-order-quantity";
 import { translateWithDeepL } from "../../../../utils/deepl-translate";
 import { SlugService } from "../../../../utils/genereateSlug";
 import { CloudinaryService } from "../../../cloudinary/cloudinary.service";
@@ -4745,6 +4746,8 @@ export class ProductService {
           weightString: vWeight ? `${vWeight} gram` : "-",
           dimensionsString: vDimensionsString,
           attributes,
+          minimumOrderQuantity: resolveMinimumOrderQuantity(product.priceTiers, v.priceTiers),
+          minimumOrderQuantityAir: resolveMinimumOrderQuantity(product.priceTiers, v.priceTiers, true),
           priceTiers: formattedVariantTiers,
           priceTiersAir: formattedVariantTiersAir,
           images: v.images.map((img) => ({
@@ -4803,19 +4806,21 @@ export class ProductService {
           : null;
 
       if (formattedTiers.length === 0) {
+        const minimum = resolveMinimumOrderQuantity(product.priceTiers);
         formattedTiers.push({
-          minQty: 1,
+          minQty: minimum,
           maxQty: null,
           pricePerPcs: convertedBasePrice,
-          label: "1+ pcs",
+          label: `${minimum}+ pcs`,
         });
       }
       if (formattedTiersAir.length === 0 && convertedBasePriceAir !== null) {
+        const minimum = resolveMinimumOrderQuantity(product.priceTiers, [], true);
         formattedTiersAir.push({
-          minQty: 1,
+          minQty: minimum,
           maxQty: null,
           pricePerPcs: convertedBasePriceAir,
-          label: "1+ pcs",
+          label: `${minimum}+ pcs`,
         });
       }
       // =====================================================
@@ -4936,6 +4941,8 @@ export class ProductService {
         sold: totalSold,
         media: combinedMedia,
         variants: formattedVariants,
+        minimumOrderQuantity: resolveMinimumOrderQuantity(product.priceTiers),
+        minimumOrderQuantityAir: resolveMinimumOrderQuantity(product.priceTiers, [], true),
         priceTiers: formattedTiers,
         priceTiersAir: formattedTiersAir,
         description: productDescription || "",

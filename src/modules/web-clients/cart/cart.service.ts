@@ -1,4 +1,6 @@
 import { injectable } from "tsyringe";
+import { ApiError } from "../../../utils/api-error";
+import { isAirFreight, isPositiveIntegerQuantity, minimumFromTiers, minimumOrderQuantityError, resolveMinimumOrderQuantity } from "../../../utils/minimum-order-quantity";
 import { CurrencyConversionService } from "../../admin/currency/convertionCurrency.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { AddToCartDTO, SyncCartDTO, UpdateCartItemDTO } from "./dto/cart.dto";
@@ -72,6 +74,7 @@ export class CartService {
             variant: {
               select: {
                 id: true,
+                productId: true,
                 variantName: true,
                 sku: true,
                 price: true,
@@ -263,6 +266,10 @@ export class CartService {
           },
 
           price: finalConvertedPrice,
+          minimumOrderQuantity:
+            item.variantId && item.variant?.productId !== item.productId
+              ? null
+              : minimumFromTiers(activeTiers),
 
           // =============================
           // GTM ECOMMERCE METADATA
@@ -291,8 +298,46 @@ export class CartService {
     };
   }
 
+  // Validate a cart mutation against fresh database tiers. A cart is still
+  // readable when its saved quantity becomes outdated, so the customer can fix it.
+  private async assertCartMinimum(
+    productId: string,
+    variantId: string | null | undefined,
+    quantity: unknown,
+    customization: unknown,
+  ) {
+    const product = await this.prisma.product.findUnique({
+      where: { id: productId },
+      select: { name: true, priceTiers: true },
+    });
+    if (!product) throw new ApiError("Produk tidak ditemukan.", 404);
+
+    const variant = variantId
+      ? await this.prisma.productVariant.findUnique({
+          where: { id: variantId },
+          select: { productId: true, variantName: true, priceTiers: true },
+        })
+      : null;
+    if (variantId && (!variant || variant.productId !== productId)) {
+      throw new ApiError("Varian tidak sesuai dengan produk yang dipilih.", 400);
+    }
+    const minimum = resolveMinimumOrderQuantity(
+      product.priceTiers,
+      variant?.priceTiers ?? [],
+      isAirFreight(customization),
+    );
+    const name = variant?.variantName
+      ? `${product.name} - ${variant.variantName}`
+      : product.name;
+    const error = minimumOrderQuantityError(quantity, minimum, name);
+    if (error) throw new ApiError(error, 400);
+  }
+
   // === 2. ADD TO CART ===
-  async addToCart(profileId: string, data: AddToCartDTO) {
+  async addToCart(profileId: string, data: AddToCartDTO, preserveLegacyQuantity = false) {
+    if (!isPositiveIntegerQuantity(data.quantity)) {
+      throw new ApiError("Jumlah produk harus berupa bilangan bulat positif.", 400);
+    }
     const cart = await this.getOrCreateCart(profileId);
 
     // Menyamakan representasi JSON untuk keperluan
@@ -374,6 +419,17 @@ export class CartService {
       return existingIdentity === incomingIdentity;
     });
 
+    // Only guest-cart synchronization may preserve a legacy below-MOQ row
+    // as a draft. Checkout always revalidates, and the user can repair it.
+    if (!preserveLegacyQuantity) {
+      await this.assertCartMinimum(
+        data.productId,
+        data.variantId,
+        (existingItem?.quantity ?? 0) + data.quantity,
+        data.customization,
+      );
+    }
+
     if (existingItem) {
       // Konfigurasi benar-benar sama:
       // hanya tambah quantity, jangan timpa logo.
@@ -415,7 +471,7 @@ export class CartService {
     // dua item guest cart diproses bersamaan
     // terhadap kondisi cart yang sama.
     for (const item of data.items) {
-      await this.addToCart(profileId, item);
+      await this.addToCart(profileId, item, true);
     }
 
     return this.getCart(profileId, targetCurrency, lang);
@@ -531,6 +587,7 @@ export class CartService {
             : allProductTiers;
 
         let variantSku: string | null = null;
+        let validVariant = !item.variantId;
         if (item.variantId) {
           const dbVariant = await this.prisma.productVariant.findUnique({
             where: { id: item.variantId },
@@ -538,6 +595,7 @@ export class CartService {
           });
 
           variantSku = dbVariant?.sku ?? null;
+          validVariant = dbVariant?.productId === item.productId;
 
           if (isAir && dbVariant?.priceAir) {
             calculatedPriceIdr = dbVariant.priceAir.toNumber();
@@ -631,6 +689,7 @@ export class CartService {
           name: productName,
           price: finalConvertedPrice,
           quantity: item.quantity,
+          minimumOrderQuantity: validVariant ? minimumFromTiers(activeTiers) : null,
 
           // GTM Ecommerce Metadata
           productSku: dbProduct.sku ?? null,
@@ -676,6 +735,13 @@ export class CartService {
     if (!existingItem) {
       throw new Error("Cart item not found or unauthorized");
     }
+
+    await this.assertCartMinimum(
+      existingItem.productId,
+      existingItem.variantId,
+      data.quantity !== undefined ? data.quantity : existingItem.quantity,
+      data.customization !== undefined ? data.customization : existingItem.customization,
+    );
 
     return this.prisma.cartItem.update({
       where: { id: cartItemId },
