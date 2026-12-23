@@ -1,4 +1,6 @@
 import { injectable } from "tsyringe";
+import { ApiError } from "../../../utils/api-error";
+import { SHIPPING_ADDRESS_ERROR_PREFIX, shippingAddressIssueMessage, validateShippingAddress } from "../../../utils/shipping-address";
 import { PrismaService } from "../../prisma/prisma.service";
 import { CreateAddressDTO, UpdateAddressDTO } from "./dto/customer-address.dto";
 
@@ -29,6 +31,11 @@ export class CustomerAddressService {
 
   // === 3. CREATE NEW ADDRESS ===
   async createAddress(profileId: string, data: CreateAddressDTO) {
+    const { values, issues } = validateShippingAddress(data, { requireLabel: true });
+    if (issues.length) {
+      throw new ApiError(SHIPPING_ADDRESS_ERROR_PREFIX + shippingAddressIssueMessage(issues), 400);
+    }
+
     // Cek apakah user sudah punya alamat sebelumnya
     const existingAddressesCount = await this.prisma.customerAddress.count({
       where: { profileId },
@@ -48,16 +55,16 @@ export class CustomerAddressService {
     return this.prisma.customerAddress.create({
       data: {
         profileId,
-        label: data.label,
-        recipient: data.recipient,
-        phone: data.phone,
-        country: data.country,
-        province: data.province,
-        city: data.city,
-        district: data.district,
-        subDistrict: data.subDistrict, //  TAMBAHAN BARU: Menyimpan kelurahan
-        postalCode: data.postalCode,
-        fullAddress: data.fullAddress,
+        label: values.label,
+        recipient: values.recipient,
+        phone: values.phone,
+        country: values.country,
+        province: values.province || null,
+        city: values.city,
+        district: values.district || null,
+        subDistrict: values.subDistrict || null,
+        postalCode: values.postalCode || null,
+        fullAddress: values.fullAddress,
         isDefault: isDefault,
       },
     });
@@ -70,7 +77,13 @@ export class CustomerAddressService {
     data: UpdateAddressDTO,
   ) {
     // Pastikan alamat tersebut memang milik user ini
-    await this.getAddressById(profileId, addressId);
+    const existing = await this.getAddressById(profileId, addressId);
+    // Validate the final merged address, not only fields present in PUT.
+    const merged = { ...existing, ...Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined)) };
+    const { values, issues } = validateShippingAddress(merged, { requireLabel: true });
+    if (issues.length) {
+      throw new ApiError(SHIPPING_ADDRESS_ERROR_PREFIX + shippingAddressIssueMessage(issues), 400);
+    }
 
     // Jika user me-set alamat ini jadi default, reset yang lain dulu
     if (data.isDefault) {
@@ -83,7 +96,17 @@ export class CustomerAddressService {
     return this.prisma.customerAddress.update({
       where: { id: addressId },
       data: {
-        ...data, // spread operator ini otomatis akan memperbarui subDistrict jika dikirim dari DTO
+        label: values.label,
+        recipient: values.recipient,
+        phone: values.phone,
+        country: values.country,
+        province: values.province || null,
+        city: values.city,
+        district: values.district || null,
+        subDistrict: values.subDistrict || null,
+        postalCode: values.postalCode || null,
+        fullAddress: values.fullAddress,
+        ...(typeof data.isDefault === "boolean" ? { isDefault: data.isDefault } : {}),
       },
     });
   }

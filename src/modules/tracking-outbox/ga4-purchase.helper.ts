@@ -54,16 +54,18 @@ export function buildGA4Purchase(input: PurchaseInput) {
 
     const customizationFields = getGA4CustomizationFields(item.customization);
 
-    return [{
-      item_id: identity.itemId,
-      ...(identity.variantId ? { item_variant: identity.variantId } : {}),
-      ...(identity.productId ? { item_group_id: identity.productId } : {}),
-      item_name: item.productName,
-      quantity: item.quantity,
-      price: Number(item.price),
+    return [
+      {
+        item_id: identity.itemId,
+        ...(identity.variantId ? { item_variant: identity.variantId } : {}),
+        ...(identity.productId ? { item_group_id: identity.productId } : {}),
+        item_name: item.productName,
+        quantity: item.quantity,
+        price: Number(item.price),
 
-      ...customizationFields,
-    }];
+        ...customizationFields,
+      },
+    ];
   });
 
   // ==========================================
