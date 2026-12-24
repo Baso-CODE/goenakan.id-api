@@ -22,17 +22,23 @@ import {
   resolveCombinedCategory,
   resolveLogisticsCategory,
 } from "./logistics-averages.helper";
+import {
+  operationStageWhere, PIPELINE_SCOPE, type OperationOrdersQuery,
+} from "./operations-drilldown.helper";
+import { calculateTradeAverages, type TradeAverages } from "./operations-trade-averages.helper";
 // =========================================================================
 // TYPE DEFINITIONS
 // =========================================================================
 
 interface OpsAnalyticsResult {
   logistics: {
+    pipelineScope: typeof PIPELINE_SCOPE;
+    tradeAverages: TradeAverages;
     metrics: {
-      production: number; // ProductionTracker IN_PRODUCTION
-      packaging: number; // Shipment PREPARED
-      shipping: number; // Shipment DISPATCHED
-      sendToCustomer: number; // Shipment ARRIVED (belum complete)
+      production: number; // Open Sales Orders with IN_PRODUCTION
+      packaging: number; // Open Sales Orders with PREPARED
+      shipping: number; // Open Sales Orders with inbound DISPATCHED/IN_TRANSIT
+      sendToCustomer: number; // Open Sales Orders with outbound in progress/partial arrival
       complete: number; // Order COMPLETED
     };
     averages: {
@@ -111,6 +117,37 @@ export class OpsAnalyticsService {
     };
   }
 
+  /** Read only. Count and paginated results use the same predicate as the card. */
+  async getOperationOrders(query: OperationOrdersQuery) {
+    const { stage, period, page, limit } = query;
+    const where = operationStageWhere(stage, period);
+    const [total, orders] = await this.prisma.$transaction([
+      this.prisma.order.count({ where }),
+      this.prisma.order.findMany({
+        where,
+        select: {
+          id: true, orderNumber: true, dateOrder: true, status: true,
+          client: { select: { custCode: true, type: true,
+            b2b: { select: { companyName: true } },
+            b2c: { select: { name: true } },
+          } },
+        },
+        orderBy: [{ dateOrder: "desc" }, { id: "asc" }],
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+    ]);
+    return {
+      stage, period, pipelineScope: PIPELINE_SCOPE,
+      items: orders.map(order => ({
+        id: order.id, orderNumber: order.orderNumber, dateOrder: order.dateOrder, status: order.status,
+        customerCode: order.client.custCode,
+        customerName: (order.client.type === "B2B" ? order.client.b2b?.companyName : order.client.b2c?.name) ?? null,
+      })),
+      pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+    };
+  }
+
   // =======================================================================
   // LOGISTICS
   // =======================================================================
@@ -118,45 +155,52 @@ export class OpsAnalyticsService {
     const { start, end } = range;
     const rangeDays = getRangeDays(range);
 
-    // 1. Pipeline counts dari sumber yang benar
-    const [
-      productionCount,
-      packagingCount,
-      shippingCount,
-      sendToCustCount,
-      completeCount,
-    ] = await Promise.all([
-      this.prisma.productionTracker.count({
-        where: {
-          status: ProductionStatus.IN_PRODUCTION,
-          createdAt: { gte: start, lte: end },
-        },
-      }),
-      this.prisma.shipment.count({
-        where: {
-          status: ShipmentStatus.PREPARED,
-          createdAt: { gte: start, lte: end },
-        },
-      }),
-      this.prisma.shipment.count({
-        where: {
-          status: ShipmentStatus.DISPATCHED,
-          createdAt: { gte: start, lte: end },
-        },
-      }),
-      this.prisma.shipment.count({
-        where: {
-          status: ShipmentStatus.ARRIVED,
-          createdAt: { gte: start, lte: end },
-        },
-      }),
-      this.prisma.order.count({
-        where: {
-          status: OrderStatus.COMPLETED,
-          dateOrder: { gte: start, lte: end },
-        },
-      }),
+    // Count unique sales orders, exactly the same criteria as the drill-down.
+    const [productionCount, packagingCount, shippingCount, sendToCustCount, completeCount] = await Promise.all([
+      this.prisma.order.count({ where: operationStageWhere("production", range) }),
+      this.prisma.order.count({ where: operationStageWhere("packaging", range) }),
+      this.prisma.order.count({ where: operationStageWhere("shipping", range) }),
+      this.prisma.order.count({ where: operationStageWhere("sendToCustomer", range) }),
+      this.prisma.order.count({ where: operationStageWhere("complete", range) }),
     ]);
+
+    // Trade metrics use a Sales Order cohort, not a tracker-weighted average.
+    // Filter on dateOrder, then only use completed evidence through period end.
+    const tradeOrders = await this.prisma.order.findMany({
+      where: {
+        salesCategory: SalesCategory.SALES,
+        status: { not: OrderStatus.CANCELLED },
+        dateOrder: { gte: start, lte: end },
+      },
+      select: {
+        id: true, dateOrder: true, status: true,
+        client: { select: { type: true, b2b: { select: { country: true } }, b2c: { select: { country: true } } } },
+        webOrder: { select: { shippingAddress: true } },
+        products: { select: { id: true, quantity: true } },
+        productionTrackers: {
+          where: { replacementOrderId: null },
+          select: {
+            orderProductId: true, step: true, quantity: true, status: true, startDate: true, endDate: true,
+            vendor: { select: { country: true } },
+          },
+        },
+        purchaseOrderItems: {
+          where: {
+            replacementOrderId: null, quantityPurchase: { gt: 0 },
+            purchaseOrder: { expenseCategory: "PRODUCT", status: { in: ["APPROVED", "SENT", "COMPLETED"] }, poDate: { lte: end } },
+          },
+          select: { purchaseOrder: { select: { vendor: { select: { country: true } } } } },
+        },
+        shipments: {
+          where: { replacementOrderId: null, type: "OUTBOUND", status: { not: "CANCELLED" } },
+          select: {
+            type: true, status: true, step: true, departureDate: true, arrivalDate: true,
+            items: { select: { orderProductId: true, quantity: true } },
+          },
+        },
+      },
+    });
+    const tradeAverages = calculateTradeAverages(tradeOrders, range);
 
     // ==========================================
     // 2. AVERAGE PRODUCTION & SHIPPING DAYS
@@ -438,6 +482,8 @@ export class OpsAnalyticsService {
       .slice(0, 5);
 
     return {
+      pipelineScope: PIPELINE_SCOPE,
+      tradeAverages,
       metrics: {
         production: productionCount,
         packaging: packagingCount,

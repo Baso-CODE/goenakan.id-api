@@ -13,6 +13,8 @@ import {
   round,
 } from "./analytics.helper";
 
+import { isSalesCurrencyCode, salesCurrencyCodes, resolveSalesCurrency } from "./sales-performance-currency.helper";
+
 type Seller = { id: string; name: string };
 type OrderRow = {
   id: string;
@@ -117,27 +119,22 @@ function summarize(
   const currencyInvoices = invoices.filter(
     (i) => i.order?.currencyCode === currency,
   );
+  const paid = currencyInvoices.filter((i) => i.status === InvoiceStatus.PAID);
+  const outstanding = currencyInvoices.filter(
+    (i) => i.status === InvoiceStatus.UNPAID || i.status === InvoiceStatus.OVERDUE,
+  );
   return {
     totalSales,
+    salesOrdersInCurrency: selected.length,
+    paidInvoicesInCurrency: paid.length,
+    outstandingInvoicesInCurrency: outstanding.length,
     salesOrders: sales.length,
     sampleOrders: orders.length - sales.length,
     averageOrderValue: selected.length
       ? round(totalSales / selected.length, 2)
       : null,
-    grossPaidInvoices: moneySum(
-      currencyInvoices
-        .filter((i) => i.status === InvoiceStatus.PAID)
-        .map((i) => i.totalAmount),
-    ),
-    outstandingInvoices: moneySum(
-      currencyInvoices
-        .filter(
-          (i) =>
-            i.status === InvoiceStatus.UNPAID ||
-            i.status === InvoiceStatus.OVERDUE,
-        )
-        .map((i) => i.totalAmount),
-    ),
+    grossPaidInvoices: moneySum(paid.map((i) => i.totalAmount)),
+    outstandingInvoices: moneySum(outstanding.map((i) => i.totalAmount)),
     totalCustomers: customers.size,
     newCustomers: newCustomers.size,
     returningCustomers: customers.size - newCustomers.size,
@@ -196,11 +193,22 @@ export class SalesPerformanceService {
         "Personal analytics cannot select another sales user",
         403,
       );
-    if (
-      requestedCurrency !== undefined &&
-      !/^[A-Z]{3}$/.test(requestedCurrency)
-    )
+    const requested = typeof requestedCurrency === "string"
+      ? requestedCurrency.trim().toUpperCase()
+      : requestedCurrency;
+    if (requested !== undefined && !isSalesCurrencyCode(requested))
       throw new ApiError("Invalid currency", 400);
+    // Same Currency master as Sample Analytics. This lookup occurs after role
+    // authorization and exposes only configured codes, not other sellers' data.
+    const currencyRecords = await this.prisma.currency.findMany({
+      select: { code: true },
+      orderBy: { code: "asc" },
+    });
+    const currencies = salesCurrencyCodes(currencyRecords);
+    if (!currencies.length)
+      throw new ApiError("Currency master is not configured", 503);
+    if (requested !== undefined && !currencies.includes(requested))
+      throw new ApiError("Currency not found", 400);
     const range = calculateDateRange(query);
     const { start, end } = range;
     const generatedAt = new Date();
@@ -316,19 +324,17 @@ export class SalesPerformanceService {
         })
       : [];
     const firstIds = new Set(firstOrders.map((o) => o.id));
-    const currencies = [
-      ...new Set([
-        ...orders
-          .filter((o) => o.salesCategory === SalesCategory.SALES)
-          .map((o) => o.currencyCode),
-        ...invoices.flatMap((i) => (i.order ? [i.order.currencyCode] : [])),
-        ...(requestedCurrency ? [requestedCurrency] : []),
-      ]),
-    ].sort();
-    const currency =
-      requestedCurrency ??
-      (currencies.includes("IDR") ? "IDR" : currencies[0] || "IDR");
-    if (!currencies.includes(currency)) currencies.push(currency);
+    const observed = [
+      ...orders
+        .filter((o) => o.salesCategory === SalesCategory.SALES)
+        .map((o) => o.currencyCode),
+      ...invoices.flatMap((i) => i.order ? [i.order.currencyCode] : []),
+    ];
+    if (observed.some(code => !currencies.includes(code)))
+      throw new ApiError("Transaction currency is not available in the currency master. Refresh or verify master data.", 409);
+
+    const currencySelection = resolveSalesCurrency(currencies, observed, requested);
+    const { currency } = currencySelection;
     const metrics = summarize(
       orders,
       quotes,
@@ -398,6 +404,7 @@ export class SalesPerformanceService {
       });
       cursor.setUTCMonth(cursor.getUTCMonth() + 1);
     }
+    const monthlyDecimals = new Map<string, Map<string, Prisma.Decimal>>();
     const channelCounts = new Map<string, number>();
     for (const order of orders) {
       if (order.salesCategory !== SalesCategory.SALES) continue;
@@ -406,13 +413,16 @@ export class SalesPerformanceService {
       const bucket = monthly.get(monthKey(order.dateOrder));
       if (!bucket) continue;
       bucket.salesOrders++;
-      if (order.currencyCode === currency && order.salesUserId)
-        bucket.amounts[`sales_${order.salesUserId}`] +=
-          order.totalAmount.toNumber();
+      if (order.currencyCode === currency && order.salesUserId) {
+        const key = `sales_${order.salesUserId}`;
+        const amounts = monthlyDecimals.get(bucket.month) ?? new Map<string, Prisma.Decimal>();
+        amounts.set(key, (amounts.get(key) ?? new Prisma.Decimal(0)).plus(order.totalAmount));
+        monthlyDecimals.set(bucket.month, amounts);
+      }
     }
     for (const bucket of monthly.values())
       for (const key of Object.keys(bucket.amounts))
-        bucket.amounts[key] = round(bucket.amounts[key], 2);
+        bucket.amounts[key] = round(monthlyDecimals.get(bucket.month)?.get(key)?.toNumber() ?? 0, 2);
     // Data quality is TEAM-ONLY. It must not reveal company totals to personal users.
     let dataQuality: {
       unassignedOrders: number;
@@ -499,8 +509,7 @@ export class SalesPerformanceService {
       scope: personal ? "personal" : "team",
       sellers: personal ? [] : sellers,
       chartSellers: selectedSellers,
-      currency,
-      currencies,
+      ...currencySelection,
       metrics,
       leaderboard,
       months: [...monthly.values()],

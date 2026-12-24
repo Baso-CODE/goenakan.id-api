@@ -12,6 +12,7 @@ import {
   UpdateFinanceTransactionDTO,
 } from "./dto/finance.dto";
 import { FinanceController } from "./finance.controller";
+import { OperationalBillingController } from "./operational-billing.controller";
 
 @autoInjectable()
 export class FinanceRouter {
@@ -19,6 +20,7 @@ export class FinanceRouter {
 
   constructor(
     private readonly financeController: FinanceController,
+    private readonly operationalBilling: OperationalBillingController,
     private readonly nextAuthMiddleware: NextAuthMiddleware,
   ) {
     this.initializeRoutes();
@@ -32,6 +34,12 @@ export class FinanceRouter {
     // ==========================================
     this.router.use(this.nextAuthMiddleware.verifyNextAuthToken);
     this.router.use(autoVerifyPermission("finance"));
+
+    // Confirmed operational obligations; same Finance RBAC, no cash ledger writes.
+    this.router.get("/operational-bills", this.operationalBilling.list);
+    this.router.get("/operational-bills/:id/history", this.operationalBilling.history);
+    this.router.post("/operational-bills", autoVerifyPermission("finance", "read"), this.operationalBilling.create);
+    this.router.patch("/operational-bills/:id", autoVerifyPermission("finance", "read"), this.operationalBilling.update);
 
     // ==========================================================
     // 1. ROUTES UNTUK FINANCE CATEGORY (KATEGORI PENGELUARAN)

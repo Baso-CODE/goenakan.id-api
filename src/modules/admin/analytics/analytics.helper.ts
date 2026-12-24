@@ -15,6 +15,33 @@ export interface DateRange {
 
 // Timezone aplikasi (WIB)
 export const APP_TIMEZONE = "Asia/Jakarta";
+const DAY_MS = 86_400_000;
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+export function isDateOnly(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+export function isValidCalendarDate(value: string): boolean {
+  if (!isDateOnly(value)) return false;
+  const date = new Date(value + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+export function wibCalendarDate(date: Date): string {
+  return new Date(date.getTime() + WIB_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+export function customWibDateRange(startDate: string, endDate: string): DateRange {
+  if (!isValidCalendarDate(startDate) || !isValidCalendarDate(endDate) || startDate > endDate ||
+      (Date.parse(endDate) - Date.parse(startDate)) / DAY_MS + 1 > 366) {
+    throw new RangeError("Invalid WIB calendar range");
+  }
+  return {
+    start: new Date(startDate + "T00:00:00.000+07:00"),
+    end: new Date(endDate + "T23:59:59.999+07:00"),
+  };
+}
 
 // =========================================================================
 // DATE HELPERS
@@ -50,6 +77,11 @@ export function calculateDateRange(query: AnalyticsFilterQuery): DateRange {
       break;
     case "custom":
       if (query.startDate && query.endDate) {
+        // Date-only requests represent inclusive Jakarta calendar days,
+        // regardless of the API container's TZ. Preserve existing ISO timestamp handling.
+        if (isDateOnly(query.startDate) && isDateOnly(query.endDate)) {
+          return customWibDateRange(query.startDate, query.endDate);
+        }
         start = new Date(query.startDate);
         start.setHours(0, 0, 0, 0);
 
@@ -99,14 +131,8 @@ export function getDateKey(date: Date, rangeDays: number): string {
  * Buat sort key (ISO-like) untuk mengurutkan date key chronologically.
  */
 export function getDateSortKey(date: Date, rangeDays: number): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-
-  if (rangeDays <= 31) {
-    return `${year}-${month}-${day}`;
-  }
-  return `${year}-${month}`;
+  const dayKey = wibCalendarDate(date);
+  return rangeDays <= 31 ? dayKey : dayKey.slice(0, 7);
 }
 
 // =========================================================================

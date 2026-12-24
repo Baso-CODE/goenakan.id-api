@@ -1952,6 +1952,7 @@ model Currency {
   quotations          Quotation[]
   vendorPrices        VendorPriceRecord[]
   financeTransactions FinanceTransaction[]
+  operationalBills    OperationalBill[]
 
   @@map("currencies")
 }
@@ -2247,6 +2248,49 @@ model FinanceTransaction {
   updatedAt DateTime @updatedAt
 
   @@map("finance_transactions")
+}
+
+// Confirmed operational obligations, separate from the cash ledger.
+enum OperationalBillStatus {
+  UNPAID
+  PAID
+  CANCELLED
+}
+
+model OperationalBill {
+  id             String                @id @default(uuid())
+  provider       String                @db.VarChar(120)
+  reference      String                @db.VarChar(120)
+  name           String                @db.VarChar(180)
+  amount         Decimal               @db.Decimal(18, 2)
+  currencyCode   String
+  currency       Currency              @relation(fields: [currencyCode], references: [code], onDelete: Restrict)
+  dueDate        DateTime              @db.Date
+  status         OperationalBillStatus @default(UNPAID)
+  note           String?               @db.VarChar(1000)
+  version        Int                   @default(1)
+  createdBy      String
+  updatedBy      String
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  events         OperationalBillEvent[]
+
+  @@unique([provider, reference])
+  @@index([status, dueDate, currencyCode])
+  @@map("operational_bills")
+}
+
+model OperationalBillEvent {
+  id         String          @id @default(uuid())
+  billId     String
+  bill       OperationalBill @relation(fields: [billId], references: [id], onDelete: Restrict)
+  action     String          @db.VarChar(20)
+  actorId    String
+  snapshot   Json
+  createdAt  DateTime        @default(now())
+
+  @@index([billId, createdAt])
+  @@map("operational_bill_events")
 }
 
 model Cart {

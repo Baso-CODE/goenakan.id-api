@@ -3,8 +3,11 @@ import { inject, injectable } from "tsyringe";
 import { AnalyticsFilterQuery } from "./analytics.helper";
 
 import { CustomerAnalyticsService } from "./customer-analytics.service";
+import type { CustomerAnalyticsQuery } from "./customer-metrics.helper";
 import { MarketingAnalyticsQuery, MarketingAnalyticsService } from "./marketing-analytics.service";
 import { OpsAnalyticsService } from "./ops-analytics.service";
+import type { OperationOrdersQuery } from "./operations-drilldown.helper";
+import type { QuotationListQuery } from "./quotation-metrics.helper";
 import { QuotationAnalyticsService } from "./quotation-analytics.service";
 import { SalesOverviewService } from "./sales-overview.service";
 import { SalesPerformanceService } from "./sales-performance.service";
@@ -48,7 +51,7 @@ export class AnalyticsService {
     return this.salesOverviewService.getSalesOverview(query);
   }
 
-  getCustomerAnalyticsData(query: AnalyticsFilterQuery) {
+  getCustomerAnalyticsData(query: CustomerAnalyticsQuery) {
     return this.customerAnalyticsService.getCustomerAnalytics(query);
   }
 
@@ -56,8 +59,16 @@ export class AnalyticsService {
     return this.opsAnalyticsService.getOpsAnalytics(query);
   }
 
+  getOperationOrders(query: OperationOrdersQuery) {
+    return this.opsAnalyticsService.getOperationOrders(query);
+  }
+
   getQuotationAnalyticsData(query: AnalyticsFilterQuery) {
     return this.quotationAnalyticsService.getQuotationAnalytics(query);
+  }
+
+  getQuotationList(query: QuotationListQuery) {
+    return this.quotationAnalyticsService.getQuotationList(query);
   }
 
   getSampleAnalyticsData(query: SampleAnalyticsQuery) {
