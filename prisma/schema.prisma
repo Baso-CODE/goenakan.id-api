@@ -576,6 +576,8 @@ model Product {
   invoiceItems          InvoiceItem[]
   orderProducts         OrderProduct[]
   quotationItems        QuotationItem[]
+  potentialKey          String?                   @unique @db.VarChar(64)
+  potentialQuotationItems QuotationItem[]         @relation("PotentialQuotationProduct")
   cashflowRevenue       CashflowRevenue[]
   images                ProductImage[]
   videos                ProductVideo[]
@@ -1886,6 +1888,8 @@ model QuotationItem {
   quotationId String
   productId   String?
   product     Product?        @relation(fields: [productId], references: [id])
+  potentialProductId String?
+  potentialProduct Product? @relation("PotentialQuotationProduct", fields: [potentialProductId], references: [id], onDelete: Restrict)
   variantId   String?
   variant     ProductVariant? @relation(fields: [variantId], references: [id])
   productName String
@@ -1903,6 +1907,7 @@ model QuotationItem {
   quotation     Quotation           @relation(fields: [quotationId], references: [id], onDelete: Cascade)
   tiers         QuotationItemTier[]
 
+  @@index([potentialProductId])
   @@map("quotation_items")
 }
 

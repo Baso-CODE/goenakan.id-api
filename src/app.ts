@@ -8,6 +8,7 @@ import "reflect-metadata";
 import { container } from "tsyringe";
 import { env } from "./config";
 
+import { parseCorsOrigins, corsOriginDecision, rejectOversizedMultipart } from "./middleware/security-baseline";
 import { errorMiddleware } from "./middleware/error.middleware";
 
 import {
@@ -120,10 +121,14 @@ export default class App {
       }),
     );
 
-    this.app.use(globalLimiter);
+    const allowedOrigins = parseCorsOrigins(process.env.CORS_ORIGIN, process.env.NODE_ENV === "production");
+    this.app.disable("x-powered-by");
     this.app.use(
       cors({
-        origin: true,
+        origin: (origin, callback) => {
+          try { callback(null, corsOriginDecision(allowedOrigins, origin)); }
+          catch (error) { callback(error as Error); }
+        },
         credentials: true,
         methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allowedHeaders: [
@@ -136,6 +141,8 @@ export default class App {
       }),
     );
 
+    this.app.use(globalLimiter);
+    this.app.use(rejectOversizedMultipart);
     this.app.use(json({ limit: "50mb" }));
     this.app.use(cookieParser());
   }
@@ -235,16 +242,19 @@ export default class App {
       res.send("Welcome");
     });
 
-    // Swagger Documentation UI & OpenAPI Spec
-    this.app.use(
-      "/api-docs",
-      swaggerUi.serve,
-      swaggerUi.setup(swaggerDocument),
-    );
-    this.app.get("/api-docs.json", (_, res) => {
-      res.setHeader("Content-Type", "application/json");
-      res.send(swaggerDocument);
-    });
+    // API documentation is available only outside production.
+    if (process.env.NODE_ENV !== "production") {
+      // Swagger Documentation UI & OpenAPI Spec
+      this.app.use(
+        "/api-docs",
+        swaggerUi.serve,
+        swaggerUi.setup(swaggerDocument),
+      );
+      this.app.get("/api-docs.json", (_, res) => {
+        res.setHeader("Content-Type", "application/json");
+        res.send(swaggerDocument);
+      });
+    }
 
     this.app.use("/seo/sitemap", publicLimiter, seoSitemapRouter.getRouter());
 

@@ -8,6 +8,7 @@ import { Readable } from "stream";
 import { env } from "../../config";
 import { container } from "tsyringe";
 import { PrismaService } from "../prisma/prisma.service";
+import type { DirectUploadParams } from "../upload/direct-upload-policy";
 
 export class CloudinaryService {
   constructor() {
@@ -172,6 +173,20 @@ export class CloudinaryService {
     } catch (error) {
       throw error;
     }
+  };
+
+  // Signs only server-generated, purpose-scoped parameters. Do not accept arbitrary
+  // parameters from the browser. The API secret never leaves this method.
+  public generateDirectUploadSignature = (params: DirectUploadParams, resourceType: "image" | "video") => {
+    const config = env();
+    const signature = cloudinary.utils.api_sign_request(params, config.CLOUDINARY_API_SECRET);
+    return {
+      signature,
+      params,
+      resourceType,
+      cloudName: config.CLOUDINARY_CLOUD_NAME,
+      apiKey: config.CLOUDINARY_API_KEY,
+    };
   };
 
   // =================================================================

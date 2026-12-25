@@ -1,42 +1,19 @@
-// src/middleware/parseFormData.middleware.ts
+import type { NextFunction, Request, Response } from "express";
+import { ApiError } from "../utils/api-error";
 
-import { NextFunction, Request, Response } from "express";
-
-// Definisi ulang tipe Request untuk mengakomodasi data JSON mentah dan hasil parsing
-interface CustomRequest extends Request {
-  body: {
-    data?: string; // String JSON mentah dari FormData
-    [key: string]: any; // Untuk menampung hasil parsing
-  };
-}
-
-export const parseFormData = (
-  req: CustomRequest,
-  res: Response,
-  next: NextFunction,
-) => {
-  const jsonStringPayload = req.body.data;
-
-  if (jsonStringPayload) {
+export const parseFormData = (req: Request, _res: Response, next: NextFunction) => {
+  const payload = req.body?.data;
+  if (payload !== undefined) {
     try {
-      const parsedData = JSON.parse(jsonStringPayload); // Menggabungkan properti dari parsedData ke req.body.
-      // Ini menimpa nilai string yang sudah ada dengan tipe data aslinya (number, boolean, array, object).
-
-      req.body = {
-        // Pertahankan properti lain yang mungkin ditambahkan oleh multer jika ada
-        ...req.body,
-        // Timpa req.body dengan data yang sudah diparse
-        ...parsedData,
-      };
-
-      // Hapus string JSON mentah
+      if (typeof payload !== "string") throw new Error();
+      const parsed = JSON.parse(payload);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
+      req.body = { ...req.body, ...parsed };
       delete req.body.data;
-    } catch (error) {
-      // Handle error jika JSON string tidak valid
-      console.error("Error parsing JSON payload in form data:", error);
-      return next(new Error("Invalid JSON payload for product data."));
+    } catch {
+      next(new ApiError("Invalid JSON payload for product data.", 400));
+      return;
     }
   }
-
   next();
 };

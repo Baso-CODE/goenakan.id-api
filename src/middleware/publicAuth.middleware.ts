@@ -21,6 +21,7 @@ export class PublicAuthMiddleware {
     res: Response,
     next: NextFunction,
   ) => {
+    res.setHeader("Cache-Control", "private, no-store");
     try {
       const header = req.headers.authorization;
 
@@ -36,12 +37,13 @@ export class PublicAuthMiddleware {
       let payload: PublicTokenPayload;
 
       try {
-        const decoded = jwt.verify(header.slice(7), secret);
+        const decoded = jwt.verify(header.slice(7), secret, { algorithms: ["HS256"] });
 
         if (
           typeof decoded === "string" ||
           !decoded ||
-          typeof decoded.id !== "string"
+          typeof decoded.id !== "string" || !decoded.id ||
+          typeof decoded.exp !== "number" || !Number.isFinite(decoded.exp)
         ) {
           throw new Error("Invalid JWT payload");
         }

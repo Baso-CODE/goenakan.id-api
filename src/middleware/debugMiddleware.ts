@@ -1,17 +1,4 @@
-// src/middleware/debug.middleware.ts
+import type { NextFunction, Request, Response } from "express";
 
-import { NextFunction, Request, Response } from "express";
-
-export const debugMiddleware = (
-  req: Request,
-  res: Response,
-  next: NextFunction,
-) => {
-  console.log("--- DEBUG MULTER OUTPUT (AFTER UPLOAD) ---"); // Tampilkan data non-file (string)
-  console.log("req.body:", req.body); // Tampilkan file yang berhasil diunggah Multer
-
-  console.log("req.files:", req.files);
-  console.log("------------------------------------------"); // Lanjutkan ke middleware berikutnya
-
-  next();
-};
+// Never emit request body, uploaded file bytes, or credentials to logs.
+export const debugMiddleware = (_req: Request, _res: Response, next: NextFunction) => next();

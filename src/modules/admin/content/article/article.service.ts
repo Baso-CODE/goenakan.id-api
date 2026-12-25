@@ -293,6 +293,7 @@ export class ArticleService {
 
         // Related Products
         if (productIds.length > 0) {
+          if (await tx.product.count({ where: { id: { in: productIds }, potentialKey: { not: null } } })) throw new ApiError("Potential Product tidak tersedia untuk artikel publik.", 400);
           await tx.articleProduct.createMany({
             data: productIds.map((productId) => ({
               articleId: article.id,
@@ -540,6 +541,7 @@ export class ArticleService {
 
     try {
       updated = await this.prisma.$transaction(async (tx) => {
+        if (normalizedProductIds?.length && await tx.product.count({ where: { id: { in: normalizedProductIds }, potentialKey: { not: null } } })) throw new ApiError("Potential Product tidak tersedia untuk artikel publik.", 400);
         // Validate tag IDs
         if (normalizedTagIds !== undefined && normalizedTagIds.length > 0) {
           const existingTags = await tx.tag.findMany({
@@ -855,6 +857,7 @@ export class ArticleService {
         },
 
         relatedProducts: {
+          where: { product: { potentialKey: null } },
           include: {
             product: {
               select: {

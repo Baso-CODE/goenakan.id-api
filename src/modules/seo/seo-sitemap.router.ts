@@ -19,6 +19,7 @@ export class SeoSitemapRouter {
             this.prisma.product.findMany({
               where: {
                 isActive: true,
+                potentialKey: null,
                 category: {
                   is: {
                     isActive: true,

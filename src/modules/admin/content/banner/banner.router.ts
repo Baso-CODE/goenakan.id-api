@@ -1,3 +1,4 @@
+import { multipartLimits } from "../../../../middleware/multipart-limits";
 // src/services/popup-banner/popup-banner.router.ts
 
 import { Router } from "express";
@@ -11,7 +12,7 @@ import { validateBody } from "../../../../middleware/validation.middleware";
 import { PopupBannerController } from "./banner.controller";
 import { CreatePopupBannerDTO, UpdatePopupBannerDTO } from "./dto/banner.dto";
 
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({ storage: multer.memoryStorage(), limits: multipartLimits(10, 2) });
 
 @autoInjectable()
 export class PopupBannerRouter {

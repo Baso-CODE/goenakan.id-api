@@ -1,3 +1,4 @@
+import { multipartLimits } from "../../../../middleware/multipart-limits";
 import { Router } from "express";
 import multer from "multer";
 import { autoInjectable } from "tsyringe";
@@ -9,7 +10,7 @@ import { validateBody } from "../../../../middleware/validation.middleware";
 import { CreateHeroSlideDTO, UpdateHeroSlideDTO } from "./dto/hero.dto";
 import { HeroController } from "./hero.controller";
 
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({ storage: multer.memoryStorage(), limits: multipartLimits(10, 3) });
 
 //  Konfigurasi Multer untuk menerima banyak file berdasarkan nama field-nya
 const uploadFields = upload.fields([

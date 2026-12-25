@@ -123,32 +123,24 @@ export class TrackingService {
       );
     }
 
-    // =========================================================================
-    //  PERBAIKAN: Format Alamat agar Menjadi Alamat Lengkap yang Utuh
-    // =========================================================================
-    let formattedAddress = order.shippingAddress;
+    // Public tracking uses order number + contact, not a signed customer
+    // session or guest order capability. Never return the street, recipient,
+    // phone, postcode or raw legacy JSON/free-text address on this endpoint.
+    // Full shipping address remains available on authorized web-order detail.
+    let formattedAddress = "";
     try {
-      let parsed =
+      const parsed =
         typeof order.shippingAddress === "string"
           ? JSON.parse(order.shippingAddress)
           : order.shippingAddress;
-
-      // Jika alamat tersimpan sebagai objek terstruktur dari form checkout
-      if (parsed && typeof parsed === "object") {
-        const parts = [
-          parsed.fullAddress || parsed.address,
-          parsed.district ? `Kec. ${parsed.district}` : null,
-          parsed.city,
-          parsed.province,
-          parsed.postalCode,
-        ].filter(Boolean); // Buang nilai yang kosong/null
-
-        if (parts.length > 0) {
-          formattedAddress = parts.join(", ");
-        }
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        formattedAddress = [parsed.city, parsed.province, parsed.country]
+          .filter((part): part is string => typeof part === "string" && Boolean(part.trim()))
+          .map((part) => part.trim())
+          .join(", ");
       }
-    } catch (e) {
-      // Jika gagal parsing, biarkan apa adanya
+    } catch {
+      // Free-text legacy addresses cannot be safely split into public regions.
     }
 
     // 3. Kembalikan data terformat untuk Frontend

@@ -1,3 +1,5 @@
+import { multipartLimits } from "../../../middleware/multipart-limits";
+import { PotentialProductController } from "../potential-product/potential-product.controller";
 import { Router } from "express";
 import multer from "multer";
 import { autoInjectable } from "tsyringe";
@@ -7,7 +9,7 @@ import { validateBody } from "../../../middleware/validation.middleware";
 import { UpdateOrderDTO } from "./dto/upadateOrder.dto";
 import { OrderController } from "./order.controller";
 
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({ storage: multer.memoryStorage(), limits: multipartLimits(25, 1) });
 @autoInjectable()
 export class OrderRouter {
   private readonly router: Router = Router();
@@ -15,6 +17,7 @@ export class OrderRouter {
   constructor(
     private readonly orderController: OrderController,
     private readonly nextAuthMiddleware: NextAuthMiddleware,
+    private readonly potentialProductController: PotentialProductController,
   ) {
     this.initializeRoutes();
   }
@@ -35,6 +38,7 @@ export class OrderRouter {
     // ==========================================
     this.router.use(this.nextAuthMiddleware.verifyNextAuthToken);
     this.router.use(autoVerifyPermission("order"));
+    this.router.get("/potential-products", this.potentialProductController.list);
 
     // ==========================================
     // === ORDER MANAGEMENT ROUTES ===

@@ -12,6 +12,7 @@ import {
 
 import { injectable } from "tsyringe";
 import { coreApi, snap } from "../../../lib/midtrans";
+import { checkoutUnitRupiah, lookupCheckoutAttribute, paymentSnapshot, signedNotificationOrderId, storedRupiah, verifiedMidtransStatus } from "./payment-integrity.helper";
 import { ApiError } from "../../../utils/api-error";
 import { SHIPPING_ADDRESS_ERROR_PREFIX, shippingAddressIssueMessage, validateCheckoutAddress } from "../../../utils/shipping-address";
 import { isPositiveIntegerQuantity, minimumFromTiers, minimumOrderQuantityError } from "../../../utils/minimum-order-quantity";
@@ -25,7 +26,7 @@ import { CounterService } from "../../../utils/counter.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import { hasExistingGA4Purchase } from "../../tracking-outbox/ga4-purchase-idempotency.helper";
 import { buildGA4Purchase } from "../../tracking-outbox/ga4-purchase.helper";
-import { captureWebsiteMetaAttribution, enqueueWebsiteMetaPurchase, hideWebsiteMetaContext } from "../../tracking-outbox/website-meta-purchase.helper";
+import { captureWebsiteMetaAttribution, enqueueWebsiteMetaPurchase } from "../../tracking-outbox/website-meta-purchase.helper";
 import type { CheckoutRequestContext } from "../../tracking-outbox/website-meta-purchase.helper";
 import { EmailService } from "../auth-client/email.service";
 import { CreateWebOrderDTO } from "./dto/web-order.dto";
@@ -64,7 +65,34 @@ export class WebOrderService {
     return `GI-${formCode}${periodYYMM}${sequence}`;
   }
 
+  // Never serialize the guest capability hash or tracking attribution to customers.
+  // The raw guest capability is returned only once, by createOrder.
+  private toCustomerOrder<T extends { guestAccessTokenHash: unknown; attribution: unknown }>(order: T) {
+    const { guestAccessTokenHash: _hash, attribution: _attribution, ...publicOrder } = order;
+    return publicOrder;
+  }
+
+  private assertOrderOwner(
+    order: { profileId: string | null; guestAccessTokenHash: string | null } | null,
+    profileId: string | null,
+    guestToken?: string,
+  ): void {
+    if (!order) throw new ApiError("Pesanan tidak ditemukan", 404);
+
+    if (order.profileId !== null) {
+      if (!profileId || profileId !== order.profileId) {
+        throw new ApiError("Anda tidak memiliki akses ke pesanan ini", 403);
+      }
+      return;
+    }
+
+    if (!verifyGuestOrderToken(guestToken, order.guestAccessTokenHash)) {
+      throw new ApiError("Token akses pesanan tidak valid", 403);
+    }
+  }
+
   async getMyOrders(profileId: string, query: any) {
+    if (!profileId) throw new ApiError("Silakan login terlebih dahulu", 401);
     const { status } = query;
 
     const orders = await this.prisma.webOrder.findMany({
@@ -77,7 +105,9 @@ export class WebOrderService {
           include: {
             product: {
               select: {
-                images: true,
+                images: {
+                  select: { id: true, url: true, isFeatured: true, altText: true, sortOrder: true },
+                },
               },
             },
           },
@@ -87,12 +117,10 @@ export class WebOrderService {
         createdAt: "desc",
       },
     });
-    return orders.map(
-      ({ guestAccessTokenHash: _guestAccessTokenHash, ...order }) => hideWebsiteMetaContext(order),
-    );
+    return orders.map((order) => this.toCustomerOrder(order));
   }
 
-  async getOrderDetail(profileId: string | null, orderId: string) {
+  async getOrderDetail(profileId: string | null, orderId: string, guestToken?: string) {
     const order = await this.prisma.webOrder.findUnique({
       where: {
         id: orderId,
@@ -101,23 +129,53 @@ export class WebOrderService {
         items: {
           include: {
             product: {
-              include: {
+              // Catalog presentation fields only; never return vendor-price links,
+              // conversion/cost adjustments or internal Potential Product metadata.
+              select: {
+                id: true,
+                name: true,
+                name_en: true,
+                sku: true,
+                slug: true,
+                description: true,
+                description_en: true,
+                uom: true,
+                basePrice: true,
+                basePriceAir: true,
+                currencyCode: true,
+                isCustom: true,
+                isSample: true,
+                isMadeByOrder: true,
                 images: {
                   take: 1,
+                  select: { id: true, url: true, isFeatured: true, altText: true, sortOrder: true },
                 },
-                materialType: true,
+                materialType: { select: { id: true, name: true, slug: true } },
               },
             },
             variant: {
-              include: {
+              select: {
+                id: true,
+                productId: true,
+                sku: true,
+                variantName: true,
+                price: true,
+                priceAir: true,
+                description: true,
                 images: {
                   take: 1,
+                  select: { id: true, url: true, isFeatured: true, altText: true },
                 },
                 attributeValues: {
-                  include: {
+                  select: {
+                    id: true,
+                    attributeValueId: true,
                     attributeValue: {
-                      include: {
-                        attribute: true,
+                      select: {
+                        id: true,
+                        value: true,
+                        value_en: true,
+                        attribute: { select: { id: true, name: true, name_en: true, slug: true, type: true } },
                       },
                     },
                   },
@@ -133,47 +191,65 @@ export class WebOrderService {
       throw new ApiError("Pesanan tidak ditemukan", 404);
     }
 
-    if (profileId && order.profileId && order.profileId !== profileId) {
-      throw new ApiError("Anda tidak memiliki akses ke pesanan ini", 403);
-    }
-
-    const { guestAccessTokenHash: _guestAccessTokenHash, ...safeOrder } = order;
-
-    return hideWebsiteMetaContext(safeOrder);
+    // Authorize the exact record being returned, including direct service calls.
+    this.assertOrderOwner(order, profileId, guestToken);
+    return this.toCustomerOrder(order);
   }
 
   async cancelOrder(profileId: string, orderId: string, reason: string) {
-    const order = await this.prisma.webOrder.findFirst({
-      where: {
-        id: orderId,
-        profileId: profileId,
-      },
-    });
-
-    if (!order) {
-      throw new ApiError("Order tidak ditemukan", 404);
+    if (!profileId) throw new ApiError("Silakan login terlebih dahulu", 401);
+    // A locally cancelled order does not cancel a payable Midtrans session.
+    // Keep active/uncertain attempts blocked; admin must verify them at Midtrans.
+    const blocked = ["CREATING", "PENDING", "PAID"] as const;
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const order = await tx.webOrder.findFirst({
+          where: { id: orderId, profileId },
+          include: { paymentAttempts: { where: { status: { in: [...blocked] } }, select: { id: true } } },
+        });
+        if (!order) throw new ApiError("Order tidak ditemukan", 404);
+        if (order.status !== "PENDING_PAYMENT") {
+          throw new ApiError("Pesanan sudah diproses dan tidak dapat dibatalkan", 400);
+        }
+        if (order.paymentAttempts.length) {
+          throw new ApiError("Sesi pembayaran masih aktif atau perlu diperiksa. Hubungi admin sebelum membatalkan.", 409);
+        }
+        const cancelled = await tx.webOrder.update({
+          where: { id: orderId, profileId, status: "PENDING_PAYMENT",
+            paymentAttempts: { none: { status: { in: [...blocked] } } } },
+          data: { status: "CANCELLED", canceledReason: reason },
+        });
+        return this.toCustomerOrder(cancelled);
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 20000 });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && (error.code === "P2034" || error.code === "P2025")) {
+        throw new ApiError("Status pembayaran berubah. Muat ulang pesanan sebelum membatalkan.", 409);
+      }
+      throw error;
     }
+  }
 
-    const allowedStatus: WebOrderStatus[] = ["PENDING_PAYMENT"];
-    if (!allowedStatus.includes(order.status)) {
-      throw new ApiError(
-        "Pesanan sudah diproses dan tidak dapat dibatalkan",
-        400,
-      );
+  private parseCheckoutOptions(value: unknown): Record<string, any> | null {
+    if (value === undefined || value === null || value === "") return null;
+    let parsed: unknown = value;
+    if (typeof value === "string") {
+      try { parsed = JSON.parse(value); }
+      catch { throw new ApiError("Konfigurasi produk tidak valid", 400); }
     }
-
-    return this.prisma.webOrder.update({
-      where: { id: orderId },
-      data: {
-        status: "CANCELLED",
-        canceledReason: reason,
-      },
-    });
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new ApiError("Konfigurasi produk tidak valid", 400);
+    }
+    return parsed as Record<string, any>;
   }
 
   // === CREATE NEW ORDER (DENGAN KALKULASI TIER & PRICE MODIFIER ATRIBUT TEKS) ===
   async createOrder(data: CreateWebOrderDTO, profileId: string | null, requestContext?: CheckoutRequestContext) {
     const { form: rawForm, items, note, shippingCost } = data;
+    // Existing storefront sends 0: no authoritative shipping quote engine exists.
+    // Reject arbitrary client fees instead of silently changing the charge.
+    if (shippingCost !== undefined && shippingCost !== 0) {
+      throw new ApiError("Biaya pengiriman harus mengikuti tarif checkout yang berlaku", 400);
+    }
     const address = validateCheckoutAddress(rawForm);
     if (address.issues.length) {
       throw new ApiError(SHIPPING_ADDRESS_ERROR_PREFIX + shippingAddressIssueMessage(address.issues), 400);
@@ -192,6 +268,12 @@ export class WebOrderService {
     }
     if (items.some((item) => !item || !isPositiveIntegerQuantity(item.quantity))) {
       throw new ApiError("Jumlah produk harus berupa bilangan bulat positif.", 400);
+    }
+
+    // Do not persist a new checkout (the browser subsequently clears its cart)
+    // when the API has no credentials to initiate and verify its payment.
+    if (!process.env.MIDTRANS_SERVER_KEY?.trim() || !process.env.MIDTRANS_SIGNATURE_SECRET_KEY?.trim()) {
+      throw new ApiError("Konfigurasi pembayaran Midtrans belum tersedia", 503);
     }
 
     const normalizedPrimaryPhone = normalizeClientPhone(form.phone);
@@ -269,7 +351,6 @@ export class WebOrderService {
       }
     }
 
-    let calculatedSubtotal = 0;
     const validatedItems = await Promise.all(
       items.map(async (item: any, index: number) => {
         const dbProduct = await this.prisma.product.findUnique({
@@ -277,23 +358,18 @@ export class WebOrderService {
           include: { priceTiers: { orderBy: { minQuantity: "desc" } } },
         });
 
-        if (!dbProduct) {
+        if (!dbProduct || dbProduct.potentialKey || dbProduct.isActive === false) {
           throw new ApiError(
             `Produk dengan ID ${item.productId} tidak ditemukan`,
             404,
           );
         }
 
-        let parsedCustomization: any = null;
-        if (item.customization) {
-          try {
-            parsedCustomization =
-              typeof item.customization === "string"
-                ? JSON.parse(item.customization)
-                : item.customization;
-          } catch (e) {}
+        const parsedCustomization = this.parseCheckoutOptions(item.customization);
+        if (parsedCustomization?.freightMode != null &&
+            parsedCustomization.freightMode !== "SEA" && parsedCustomization.freightMode !== "AIR") {
+          throw new ApiError("Pilihan pengiriman produk tidak valid", 400);
         }
-
         const isAir = parsedCustomization?.freightMode === "AIR";
 
         let actualPrice =
@@ -377,59 +453,32 @@ export class WebOrderService {
           actualPrice = Number(matchedTier.price);
         }
 
-        let parsedSelectedAttributes: any = null;
+        const parsedSelectedAttributes = this.parseCheckoutOptions(item.selectedAttributes);
         let attributePriceAddition = 0;
-
-        if (item.selectedAttributes) {
-          try {
-            parsedSelectedAttributes =
-              typeof item.selectedAttributes === "string"
-                ? JSON.parse(item.selectedAttributes)
-                : item.selectedAttributes;
-
-            if (
-              parsedSelectedAttributes &&
-              typeof parsedSelectedAttributes === "object"
-            ) {
-              const attrEntries = Object.entries(parsedSelectedAttributes);
-
-              for (const [attrName, attrValue] of attrEntries) {
-                if (!attrValue) continue;
-
-                const dbAttrValue =
-                  await this.prisma.productAttributeValue.findFirst({
-                    where: {
-                      productId: item.productId,
-                      attribute: {
-                        name: { equals: attrName },
-                      },
-                      attributeValue: {
-                        value: {
-                          contains: attrValue as string,
-                        },
-                      },
-                    },
-                  });
-
-                if (dbAttrValue) {
-                  attributePriceAddition += dbAttrValue.priceModifier
-                    ? Number(dbAttrValue.priceModifier)
-                    : 0;
-                }
-              }
-            }
-          } catch (e) {
-            console.error(
-              "Gagal memparsing/menghitung priceModifier selectedAttributes",
-              e,
-            );
+        for (const [attrName, attrValue] of Object.entries(parsedSelectedAttributes ?? {})) {
+          if (attrValue === null || attrValue === "") continue;
+          if (typeof attrValue !== "string") {
+            throw new ApiError("Pilihan atribut produk tidak valid", 400);
           }
+          // Preserve the catalog modifier lookup shared with the existing cart.
+          // Do not swallow malformed JSON or DB lookup failures (undercharging).
+          const dbAttrValue = await lookupCheckoutAttribute(attrValue, filter =>
+            this.prisma.productAttributeValue.findFirst({
+              where: {
+                productId: item.productId,
+                attribute: { name: { equals: attrName } },
+                attributeValue: { value: filter },
+              },
+            }),
+          );
+          if (dbAttrValue) attributePriceAddition += Number(dbAttrValue.priceModifier ?? 0);
         }
 
-        const finalItemPrice = actualPrice + attributePriceAddition;
+        const finalItemPrice = checkoutUnitRupiah(actualPrice + attributePriceAddition);
+        if (finalItemPrice === null || !Number.isSafeInteger(finalItemPrice * item.quantity)) {
+          throw new ApiError("Nominal produk tidak valid", 400);
+        }
         const actualTotalItem = finalItemPrice * item.quantity;
-
-        calculatedSubtotal += actualTotalItem;
 
         return {
           productName,
@@ -438,8 +487,8 @@ export class WebOrderService {
           total: actualTotalItem,
 
           // Konfigurasi masing-masing item
-          customization: parsedCustomization,
-          selectedAttributes: parsedSelectedAttributes,
+          customization: parsedCustomization as any,
+          selectedAttributes: parsedSelectedAttributes as any,
           notes: item.notes ?? null,
 
           product: {
@@ -459,8 +508,12 @@ export class WebOrderService {
       }),
     );
 
-    const actualShippingCost = shippingCost || 0;
-    const calculatedTotalAmount = calculatedSubtotal + actualShippingCost;
+    const actualShippingCost = 0;
+    const calculatedSubtotal = validatedItems.reduce((total, item) => total + item.total, 0);
+    const calculatedTotalAmount = calculatedSubtotal;
+    if (!Number.isSafeInteger(calculatedTotalAmount) || calculatedTotalAmount <= 0) {
+      throw new ApiError("Nominal pesanan tidak valid", 400);
+    }
 
     const orderNumber = await this.prisma.$transaction(async (tx) => {
       return await this.generateOrderNumber(tx, "SALES");
@@ -496,6 +549,7 @@ export class WebOrderService {
         subtotal: calculatedSubtotal,
         shippingCost: actualShippingCost,
         totalAmount: calculatedTotalAmount,
+        currencyCode: "IDR",
         status: "PENDING_PAYMENT",
 
         items: {
@@ -507,11 +561,8 @@ export class WebOrderService {
       },
     });
 
-    const { guestAccessTokenHash: _guestAccessTokenHash, ...safeWebOrder } =
-      createdWebOrder;
-
     return {
-      ...hideWebsiteMetaContext(safeWebOrder),
+      ...this.toCustomerOrder(createdWebOrder),
       guestAccessToken,
     };
   }
@@ -547,9 +598,10 @@ export class WebOrderService {
     orderNumber: string,
     paymentMethod: string,
     paymentAttemptId: string,
-    midtransTransactionId: string | null,
+    midtransTransactionId: string,
+    verifiedAmount: number,
   ) {
-    console.log(`[WEBHOOK] Processing paid order: ${orderNumber}`);
+    console.log("[MIDTRANS] Processing verified payment");
 
     try {
       const resultData = await this.prisma.$transaction(
@@ -566,29 +618,55 @@ export class WebOrderService {
             throw new ApiError("Web Order tidak ditemukan", 404);
           }
 
-          if (webOrder.status === "PAID" || webOrder.status === "PROCESSING") {
-            return null;
+          const paymentAttempt = await tx.webPaymentAttempt.findUnique({ where: { id: paymentAttemptId } });
+          if (!paymentAttempt || paymentAttempt.webOrderId !== webOrder.id ||
+              paymentAttempt.currencyCode !== "IDR" || (webOrder.currencyCode ?? "IDR") !== "IDR" ||
+              storedRupiah(paymentAttempt.amount) !== verifiedAmount ||
+              storedRupiah(webOrder.totalAmount) !== verifiedAmount ||
+              (paymentAttempt.midtransTransactionId && paymentAttempt.midtransTransactionId !== midtransTransactionId)) {
+            throw new ApiError("Pembayaran perlu pemeriksaan", 503);
           }
 
-          if (webOrder.status !== "PENDING_PAYMENT") {
-            throw new ApiError(
-              `Web Order tidak dapat diproses dari status ${webOrder.status}`,
-              409,
-            );
+          const primaryFinance = await tx.financeTransaction.findFirst({
+            where: { referenceNumber: `MIDTRANS:${paymentAttemptId}`, type: "INCOME" },
+            select: { id: true },
+          });
+          if (primaryFinance) {
+            if (paymentAttempt.status !== "PAID" || webOrder.status === "PENDING_PAYMENT" || webOrder.status === "CANCELLED") {
+              throw new ApiError("Catatan pembayaran perlu pemeriksaan", 503);
+            }
+            return { outcome: "alreadyProcessed" as const };
+          }
+          const otherPaidAttempt = await tx.webPaymentAttempt.findFirst({
+            where: { webOrderId: webOrder.id, id: { not: paymentAttemptId }, status: "PAID" },
+            select: { id: true },
+          });
+
+          // Persist confirmed extra/late payments without automatic fulfillment,
+          // second invoice, duplicate analytics, or automatic refund. A PAID
+          // attempt without its INCOME entry is a durable reconciliation signal.
+          const needsReview = paymentAttempt.status === "PAID" || Boolean(otherPaidAttempt) ||
+            webOrder.status !== "PENDING_PAYMENT" ||
+            !paymentSnapshot(webOrder);
+          if (needsReview) {
+            if (paymentAttempt.status !== "PAID") {
+              const updated = await tx.webPaymentAttempt.updateMany({
+                where: { id: paymentAttemptId, webOrderId: webOrder.id, status: { not: "PAID" },
+                  OR: [{ midtransTransactionId: null }, { midtransTransactionId }] },
+                data: { status: "PAID", paymentType: paymentMethod, midtransTransactionId, paidAt: new Date() },
+              });
+              if (updated.count !== 1) throw new ApiError("Status pembayaran berubah", 503);
+            }
+            return { outcome: "reconciliationRequired" as const, orderStatus: webOrder.status };
           }
 
           const claim = await tx.webOrder.updateMany({
-            where: {
-              id: webOrder.id,
-              status: "PENDING_PAYMENT",
-            },
-            data: {
-              status: "PAID",
-              paymentMethod,
-            },
+            where: { id: webOrder.id, status: "PENDING_PAYMENT" },
+            data: { status: "PAID", paymentMethod },
           });
 
-          if (claim.count !== 1) return null;
+          // Never acknowledge a lost concurrency claim as successfully processed.
+          if (claim.count !== 1) throw new ApiError("Status pembayaran berubah", 503);
 
           const systemUserId = process.env.WEB_ORDER_SYSTEM_USER_ID;
 
@@ -825,15 +903,15 @@ export class WebOrderService {
               )) {
                 if (typeof attrValue !== "string") continue;
 
-                const attribute = await tx.productAttributeValue.findFirst({
-                  where: {
-                    productId: item.productId,
-                    attribute: { name: attrName },
-                    attributeValue: {
-                      value: { contains: attrValue },
+                const attribute = await lookupCheckoutAttribute(attrValue, filter =>
+                  tx.productAttributeValue.findFirst({
+                    where: {
+                      productId: item.productId,
+                      attribute: { name: attrName },
+                      attributeValue: { value: filter },
                     },
-                  },
-                });
+                  }),
+                );
 
                 if (attribute?.attributeId) {
                   mapped[attribute.attributeId] = attribute.attributeValueId;
@@ -1030,6 +1108,7 @@ export class WebOrderService {
               id: paymentAttemptId,
               webOrderId: webOrder.id,
               status: { not: "PAID" },
+              OR: [{ midtransTransactionId: null }, { midtransTransactionId }],
             },
             data: {
               status: "PAID",
@@ -1062,6 +1141,7 @@ export class WebOrderService {
           }
 
           return {
+            outcome: "processed" as const,
             email: customerEmail,
             name: customerName,
             orderNumber: webOrder.orderNumber,
@@ -1074,15 +1154,15 @@ export class WebOrderService {
         },
       );
 
-      if (!resultData) {
-        console.log(`[WEBHOOK] Order ${orderNumber} sudah diproses sebelumnya`);
-        return;
+      if (resultData.outcome === "alreadyProcessed") {
+        await this.verifyPaidOrderConsistency(orderNumber, paymentAttemptId);
+        return { success: true, alreadyProcessed: true };
       }
-
-      console.log(
-        `[WEBHOOK SUCCESS] ${resultData.orderNumber} - ${resultData.invoiceNumber}`,
-      );
-
+      if (resultData.outcome === "reconciliationRequired") {
+        console.error("[MIDTRANS RECONCILIATION REQUIRED]", { paymentAttemptId, orderStatus: resultData.orderStatus });
+        return { success: true, reconciliationRequired: true };
+      }
+      console.log("[MIDTRANS] Verified payment processed", { paymentAttemptId });
       if (resultData.email) {
         try {
           await this.emailService.sendOrderConfirmationEmail(
@@ -1090,20 +1170,18 @@ export class WebOrderService {
             resultData.name,
             resultData.orderNumber,
           );
-        } catch (emailError) {
-          console.error(
-            "[WEBHOOK] Gagal mengirim email konfirmasi:",
-            emailError,
-          );
+        } catch {
+          console.error("[MIDTRANS] Confirmation email failed", { paymentAttemptId });
         }
       }
+      return { success: true };
     } catch (error) {
-      console.error(`[WEBHOOK FAILED] Order ${orderNumber}:`, error);
+      console.error("[MIDTRANS] Verified payment processing failed", { paymentAttemptId });
       throw error;
     }
   }
 
-  async createPayment(orderId: string) {
+  async createPayment(orderId: string, profileId: string | null, guestToken?: string) {
     const publicWebUrl = process.env.PUBLIC_WEB_URL?.trim();
 
     if (!publicWebUrl) {
@@ -1142,91 +1220,44 @@ export class WebOrderService {
         });
 
         if (!order) throw new ApiError("Order tidak ditemukan", 404);
+        // Authorization must happen inside the same transaction as attempt lookup,
+        // before status details, existing payment tokens or any provider call.
+        this.assertOrderOwner(order, profileId, guestToken);
 
         if (order.status !== "PENDING_PAYMENT") {
           throw new ApiError("Order tidak membutuhkan pembayaran", 400);
         }
 
-        if (!order.items.length) {
-          throw new ApiError("Order tidak memiliki produk", 400);
+        if (!process.env.MIDTRANS_SERVER_KEY?.trim() || !process.env.MIDTRANS_SIGNATURE_SECRET_KEY?.trim()) {
+          throw new ApiError("Konfigurasi verifikasi Midtrans belum tersedia", 503);
         }
-
-        await tx.webOrder.update({
-          where: { id: order.id },
-          data: { updatedAt: new Date() },
-        });
+        const snapshot = paymentSnapshot(order);
+        if (!snapshot) throw new ApiError("Nominal pesanan tidak konsisten. Hubungi admin.", 400);
+        const { amount, itemDetails } = snapshot;
 
         const latest = order.paymentAttempts[0];
-
-        if (latest?.status === "PAID") {
-          throw new ApiError("Pembayaran sudah berhasil", 409);
+        if (order.paymentAttempts.some(a => a.status === "PAID")) {
+          throw new ApiError("Pembayaran sudah berhasil atau perlu diperiksa", 409);
         }
-
-        if (latest?.status === "CREATING") {
-          throw new ApiError(
-            "Sesi pembayaran sedang dibuat. Silakan coba kembali.",
-            409,
-          );
-        }
-
-        if (latest?.status === "PENDING") {
-          if (!latest.redirectUrl && !latest.snapToken) {
-            throw new ApiError(
-              "Sesi pembayaran belum tersedia. Hubungi admin.",
-              409,
-            );
+        const active = order.paymentAttempts.filter(a => a.status === "CREATING" || a.status === "PENDING");
+        if (active.length > 1) throw new ApiError("Beberapa sesi pembayaran perlu diperiksa admin", 409);
+        if (active.length === 1) {
+          const attempt = active[0];
+          if (attempt.status === "CREATING") {
+            throw new ApiError("Status sesi pembayaran belum pasti. Hubungi admin jika tidak berubah.", 409);
           }
-
-          return {
-            reused: true as const,
-            redirect_url: latest.redirectUrl,
-            token: latest.snapToken,
-            attemptId: latest.id,
-          };
+          if (attempt.currencyCode !== "IDR" || storedRupiah(attempt.amount) !== amount ||
+              !attempt.redirectUrl || !attempt.snapToken) {
+            throw new ApiError("Sesi pembayaran belum tersedia atau nominal tidak sesuai. Hubungi admin.", 409);
+          }
+          return { reused: true as const, redirect_url: attempt.redirectUrl, token: attempt.snapToken, attemptId: attempt.id };
         }
 
-        const amount = Math.round(Number(order.totalAmount));
-
-        if (!Number.isSafeInteger(amount) || amount <= 0) {
-          throw new ApiError("Nominal pembayaran tidak valid", 400);
-        }
-
-        const itemDetails = order.items.map((item) => ({
-          id: item.productId,
-          price: Math.round(Number(item.price)),
-          quantity: item.quantity,
-          name: item.productName.substring(0, 50),
-        }));
-
-        if (Number(order.shippingCost || 0) > 0) {
-          itemDetails.push({
-            id: "SHIPPING-FEE",
-            price: Math.round(Number(order.shippingCost)),
-            quantity: 1,
-            name: "Ongkos Kirim",
-          });
-        }
-
-        if (Number(order.taxAmount || 0) > 0) {
-          itemDetails.push({
-            id: "TAX-FEE",
-            price: Math.round(Number(order.taxAmount)),
-            quantity: 1,
-            name: "Pajak",
-          });
-        }
-
-        const calculatedTotal = itemDetails.reduce(
-          (sum, item) => sum + item.price * item.quantity,
-          0,
-        );
-
-        if (calculatedTotal !== amount) {
-          throw new ApiError(
-            `Total item ${calculatedTotal} tidak sama dengan total order ${amount}`,
-            400,
-          );
-        }
+        // Touch the same order inside a serializable transaction used by cancel.
+        await tx.webOrder.update({
+          where: { id: order.id, status: "PENDING_PAYMENT" },
+          data: { updatedAt: new Date() },
+        });
 
         const attemptNumber = (latest?.attemptNumber || 0) + 1;
         const midtransOrderId = `${order.orderNumber}_${attemptNumber}`;
@@ -1237,8 +1268,8 @@ export class WebOrderService {
             midtransOrderId,
             attemptNumber,
             status: "CREATING",
-            amount: order.totalAmount,
-            currencyCode: order.currencyCode || "IDR",
+            amount,
+            currencyCode: "IDR",
           },
         });
 
@@ -1278,11 +1309,17 @@ export class WebOrderService {
 
     try {
       const transaction = await snap.createTransaction(prepared.parameter);
+      if (typeof transaction.token !== "string" || !transaction.token ||
+          typeof transaction.redirect_url !== "string" ||
+          new URL(transaction.redirect_url).protocol !== "https:") {
+        throw new Error("Invalid provider session response");
+      }
 
       const updated = await this.prisma.webPaymentAttempt.updateMany({
         where: {
           id: prepared.attemptId,
-          status: "CREATING",
+          status: { in: ["CREATING", "PENDING"] },
+          snapToken: null,
         },
         data: {
           status: "PENDING",
@@ -1291,17 +1328,9 @@ export class WebOrderService {
         },
       });
 
-      if (updated.count === 0) {
-        const current = await this.prisma.webPaymentAttempt.findUnique({
-          where: { id: prepared.attemptId },
-        });
+      if (updated.count !== 1) throw new Error("Status payment attempt berubah");
 
-        if (current?.status !== "PAID") {
-          throw new Error("Status payment attempt berubah");
-        }
-      }
-
-      await this.prisma.webOrder.updateMany({
+      const orderUpdated = await this.prisma.webOrder.updateMany({
         where: {
           id: orderId,
           status: "PENDING_PAYMENT",
@@ -1311,12 +1340,11 @@ export class WebOrderService {
         },
       });
 
-      return {
-        ...transaction,
-        reused: false,
-      };
-    } catch (error) {
-      console.error("[MIDTRANS CREATE PAYMENT]", error);
+      if (orderUpdated.count !== 1) throw new Error("Status WebOrder berubah");
+      return { token: transaction.token, redirect_url: transaction.redirect_url, reused: false };
+    } catch {
+      // SDK errors can include request headers or customer information.
+      console.error("[MIDTRANS CREATE PAYMENT] Session state needs verification", { paymentAttemptId: prepared.attemptId });
 
       const currentAttempt = await this.prisma.webPaymentAttempt.findUnique({
         where: { id: prepared.attemptId },
@@ -1324,7 +1352,7 @@ export class WebOrderService {
           status: true,
           redirectUrl: true,
           snapToken: true,
-          midtransOrderId: true,
+          webOrder: { select: { status: true } },
         },
       });
 
@@ -1337,7 +1365,8 @@ export class WebOrderService {
 
       if (
         currentAttempt?.status === "PENDING" &&
-        (currentAttempt.redirectUrl || currentAttempt.snapToken)
+        currentAttempt.webOrder.status === "PENDING_PAYMENT" &&
+        currentAttempt.redirectUrl && currentAttempt.snapToken
       ) {
         return {
           token: currentAttempt.snapToken,
@@ -1346,10 +1375,7 @@ export class WebOrderService {
         };
       }
 
-      console.error(
-        "[MIDTRANS RECOVERY REQUIRED]",
-        currentAttempt?.midtransOrderId,
-      );
+      console.error("[MIDTRANS RECOVERY REQUIRED]", { paymentAttemptId: prepared.attemptId });
 
       throw new ApiError(
         "Status pembayaran belum dapat dipastikan. " +
@@ -1363,19 +1389,20 @@ export class WebOrderService {
     orderNumber: string,
     paymentMethod: string,
     paymentAttemptId: string,
-    midtransTransactionId: string | null,
+    midtransTransactionId: string,
+    verifiedAmount: number,
   ) {
     const maxAttempts = 3;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        await this.processPaidWebOrder(
+        return await this.processPaidWebOrder(
           orderNumber,
           paymentMethod,
           paymentAttemptId,
           midtransTransactionId,
+          verifiedAmount,
         );
-        return;
       } catch (error) {
         const isRetryable =
           error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -1394,6 +1421,7 @@ export class WebOrderService {
         );
       }
     }
+    throw new ApiError("Pembayaran perlu pemeriksaan", 503);
   }
 
   private async verifyPaidOrderConsistency(
@@ -1453,207 +1481,74 @@ export class WebOrderService {
     return true;
   }
 
-  async handleMidtransNotification(notificationRaw: any) {
-    try {
-      const notification = await (coreApi as any).transaction.notification(
-        notificationRaw,
-      );
+  async handleMidtransNotification(notificationRaw: unknown) {
+    const secret = process.env.MIDTRANS_SIGNATURE_SECRET_KEY?.trim();
+    if (!secret || !process.env.MIDTRANS_SERVER_KEY?.trim()) throw new ApiError("Konfigurasi verifikasi Midtrans belum tersedia", 503);
+    const midtransOrderId = signedNotificationOrderId(notificationRaw, secret);
+    if (!midtransOrderId) throw new ApiError("Notifikasi Midtrans tidak valid", 401);
 
-      const midtransOrderId = String(notification.order_id || "");
-      const transactionStatus = String(notification.transaction_status || "");
-      const fraudStatus = notification.fraud_status;
-      const paymentType = String(notification.payment_type || "other");
-      const transactionId = notification.transaction_id
-        ? String(notification.transaction_id)
-        : null;
-
-      const attempt = await this.prisma.webPaymentAttempt.findUnique({
-        where: { midtransOrderId },
-        include: {
-          webOrder: {
-            select: {
-              id: true,
-              orderNumber: true,
-              status: true,
-              totalAmount: true,
-            },
-          },
-        },
-      });
-
-      if (!attempt) {
-        throw new Error(`Payment attempt tidak ditemukan: ${midtransOrderId}`);
-      }
-
-      const paidAmount = new Prisma.Decimal(String(notification.gross_amount));
-
-      if (
-        !paidAmount.equals(attempt.amount) ||
-        !paidAmount.equals(attempt.webOrder.totalAmount)
-      ) {
-        throw new Error(`Nominal Midtrans tidak sesuai: ${midtransOrderId}`);
-      }
-
-      if (
-        attempt.midtransTransactionId &&
-        transactionId &&
-        attempt.midtransTransactionId !== transactionId
-      ) {
-        throw new Error("Midtrans transaction ID tidak sesuai");
-      }
-
-      const isPaid =
-        transactionStatus === "settlement" ||
-        (transactionStatus === "capture" &&
-          (fraudStatus === "accept" || !fraudStatus));
-
-      if (isPaid) {
-        if (attempt.status === "PAID") {
-          const primaryFinance = await this.prisma.financeTransaction.findFirst(
-            {
-              where: {
-                referenceNumber: `MIDTRANS:${attempt.id}`,
-                type: "INCOME",
-              },
-              select: { id: true },
-            },
-          );
-
-          if (!primaryFinance) {
-            const otherPaidAttempt =
-              await this.prisma.webPaymentAttempt.findFirst({
-                where: {
-                  webOrderId: attempt.webOrder.id,
-                  id: { not: attempt.id },
-                  status: "PAID",
-                },
-                select: { id: true },
-              });
-
-            if (attempt.webOrder.status === "PAID" && otherPaidAttempt) {
-              console.error(
-                `[MIDTRANS DUPLICATE PAYMENT] ${midtransOrderId} ` +
-                  "memerlukan rekonsiliasi/refund.",
-              );
-
-              return {
-                success: true,
-                duplicatePayment: true,
-              };
-            }
-
-            throw new Error(
-              `Pembayaran ${midtransOrderId} belum memiliki ` +
-                "catatan Finance yang konsisten.",
-            );
-          }
-
-          await this.verifyPaidOrderConsistency(
-            attempt.webOrder.orderNumber,
-            attempt.id,
-          );
-
-          return {
-            success: true,
-            alreadyProcessed: true,
-          };
-        }
-
-        if (attempt.webOrder.status === "PAID") {
-          await this.prisma.webPaymentAttempt.updateMany({
-            where: {
-              id: attempt.id,
-              status: { not: "PAID" },
-            },
-            data: {
-              status: "PAID",
-              paymentType,
-              midtransTransactionId: transactionId,
-              paidAt: new Date(),
-            },
-          });
-
-          console.error(
-            `[MIDTRANS DUPLICATE PAYMENT] ${midtransOrderId}: ` +
-              "Order sudah lunas dari percobaan pembayaran lain. " +
-              "Perlu pemeriksaan dan refund jika benar terjadi pembayaran ganda.",
-          );
-
-          return {
-            success: true,
-            duplicatePayment: true,
-          };
-        }
-
-        if (attempt.webOrder.status !== "PENDING_PAYMENT") {
-          throw new Error(
-            `WebOrder ${attempt.webOrder.orderNumber} ` +
-              `berstatus ${attempt.webOrder.status}`,
-          );
-        }
-
-        await this.processPaidWebOrderWithRetry(
-          attempt.webOrder.orderNumber,
-          paymentType,
-          attempt.id,
-          transactionId,
-        );
-
-        return { success: true };
-      }
-
-      if (attempt.status === "PAID") {
-        return { success: true, alreadyProcessed: true };
-      }
-
-      if (transactionStatus === "pending") {
-        await this.prisma.webPaymentAttempt.updateMany({
-          where: {
-            id: attempt.id,
-            status: "CREATING",
-          },
-          data: {
-            status: "PENDING",
-            paymentType,
-            midtransTransactionId: transactionId,
-          },
-        });
-
-        return { success: true };
-      }
-
-      const statusMap = {
-        expire: "EXPIRED",
-        cancel: "CANCELLED",
-        deny: "FAILED",
-        failure: "FAILED",
-      } as const;
-
-      const nextStatus = statusMap[transactionStatus as keyof typeof statusMap];
-
-      if (nextStatus) {
-        await this.prisma.webPaymentAttempt.updateMany({
-          where: {
-            id: attempt.id,
-            status: { in: ["CREATING", "PENDING"] },
-          },
-          data: {
-            status: nextStatus,
-            paymentType,
-            midtransTransactionId: transactionId,
-          },
-        });
-
-        return { success: true };
-      }
-
-      console.log(`[MIDTRANS] Status ${transactionStatus} belum diproses`);
-
-      return { success: true };
-    } catch (error) {
-      console.error("[MIDTRANS WEBHOOK ERROR]", error);
-      throw error;
+    // Signature must pass before database/provider access. Only the signed ID
+    // is used for lookup; ALL mutable status fields come from the authenticated
+    // Midtrans Get Status API, never from the inbound notification or browser.
+    const attempt = await this.prisma.webPaymentAttempt.findUnique({
+      where: { midtransOrderId },
+      include: { webOrder: { select: { id: true, orderNumber: true, status: true, totalAmount: true, currencyCode: true } } },
+    });
+    if (!attempt) throw new ApiError("Percobaan pembayaran tidak ditemukan", 404);
+    const rawStatus = await (coreApi as any).transaction.status(midtransOrderId);
+    const status = verifiedMidtransStatus(rawStatus, midtransOrderId);
+    if (!status || attempt.currencyCode !== "IDR" || (attempt.webOrder.currencyCode ?? "IDR") !== "IDR" ||
+        status.amount !== storedRupiah(attempt.amount) ||
+        status.amount !== storedRupiah(attempt.webOrder.totalAmount) ||
+        (attempt.midtransTransactionId && attempt.midtransTransactionId !== status.transactionId)) {
+      console.error("[MIDTRANS RECONCILIATION REQUIRED] Provider status mismatch", { paymentAttemptId: attempt.id });
+      throw new ApiError("Pembayaran perlu pemeriksaan", 503);
     }
+
+    if (status.paid) {
+      return this.processPaidWebOrderWithRetry(
+        attempt.webOrder.orderNumber, status.paymentType, attempt.id, status.transactionId, status.amount,
+      );
+    }
+
+    // Refund/chargeback are not automatic Finance reversals in this phase.
+    // Keep PAID monotonic and route these events to manual reconciliation.
+    if (["refund", "partial_refund", "chargeback", "partial_chargeback"].includes(status.status)) {
+      console.error("[MIDTRANS RECONCILIATION REQUIRED] Refund/chargeback review", { paymentAttemptId: attempt.id });
+      if (attempt.status !== "PAID") throw new ApiError("Pembayaran perlu pemeriksaan", 503);
+      return { success: true, reconciliationRequired: true };
+    }
+    if (attempt.status === "PAID") return { success: true, alreadyProcessed: true };
+
+    const pending = status.status === "pending" || (status.status === "capture" && status.fraud === "challenge");
+    const statusMap = { expire: "EXPIRED", cancel: "CANCELLED", deny: "FAILED", failure: "FAILED" } as const;
+    const nextStatus = pending ? "PENDING" :
+      Object.prototype.hasOwnProperty.call(statusMap, status.status)
+        ? statusMap[status.status as keyof typeof statusMap] : undefined;
+    if (!nextStatus) {
+      // Unknown/ambiguous success must not be acknowledged as a completed payment.
+      console.error("[MIDTRANS RECONCILIATION REQUIRED] Unsupported or unconfirmed status", { paymentAttemptId: attempt.id });
+      throw new ApiError("Pembayaran perlu pemeriksaan", 503);
+    }
+    const changed = await this.prisma.webPaymentAttempt.updateMany({
+      where: {
+        id: attempt.id,
+        status: { in: ["CREATING", "PENDING"] },
+        OR: [{ midtransTransactionId: null }, { midtransTransactionId: status.transactionId }],
+      },
+      data: { status: nextStatus, paymentType: status.paymentType, midtransTransactionId: status.transactionId },
+    });
+    // Never downgrade PAID or reopen a terminal attempt from a stale event.
+    if (changed.count !== 1) {
+      const current = await this.prisma.webPaymentAttempt.findUnique({
+        where: { id: attempt.id }, select: { status: true, midtransTransactionId: true },
+      });
+      if (!current || (current.midtransTransactionId && current.midtransTransactionId !== status.transactionId) ||
+          current.status === "CREATING" || current.status === "PENDING") {
+        throw new ApiError("Status pembayaran berubah", 503);
+      }
+    }
+    return { success: true };
   }
 
   public async assertOrderAccess(
@@ -1672,31 +1567,6 @@ export class WebOrderService {
       },
     });
 
-    if (!order) {
-      throw new ApiError("Pesanan tidak ditemukan", 404);
-    }
-
-    // ==============================
-    // ORDER MILIK USER LOGIN
-    // ==============================
-    if (order.profileId) {
-      if (profileId !== order.profileId) {
-        throw new ApiError("Anda tidak memiliki akses ke pesanan ini", 403);
-      }
-
-      return;
-    }
-
-    // ==============================
-    // ORDER GUEST
-    // ==============================
-    const isValid = verifyGuestOrderToken(
-      guestToken,
-      order.guestAccessTokenHash,
-    );
-
-    if (!isValid) {
-      throw new ApiError("Token akses pesanan tidak valid", 403);
-    }
+    this.assertOrderOwner(order, profileId, guestToken);
   }
 }

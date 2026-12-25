@@ -1,3 +1,4 @@
+import { multipartLimits } from "../../../../middleware/multipart-limits";
 // src/services/client-logo/client-logo.router.ts
 
 import { Router } from "express";
@@ -10,7 +11,7 @@ import { validateBody } from "../../../../middleware/validation.middleware";
 import { ClientLogoController } from "./clientLogo.controller";
 import { CreateClientLogoDTO, UpdateClientLogoDTO } from "./dto/clientLogo.dto";
 
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({ storage: multer.memoryStorage(), limits: multipartLimits(10, 1) });
 
 @autoInjectable()
 export class ClientLogoRouter {

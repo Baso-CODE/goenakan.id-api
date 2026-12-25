@@ -1,3 +1,4 @@
+import { resolvePotentialProduct, potentialProductSelect } from "../potential-product/potential-product.helper";
 import { Prisma } from "@prisma/client";
 import { injectable } from "tsyringe";
 import { ApiError } from "../../../utils/api-error";
@@ -223,6 +224,7 @@ export class QuotationService {
         items: {
           include: {
             tiers: true,
+            potentialProduct: { select: potentialProductSelect },
             variant: {
               select: {
                 id: true,
@@ -412,10 +414,10 @@ export class QuotationService {
           where: {
             id: productId,
           },
-          select: quotationProductSelect,
+          select: { ...quotationProductSelect, potentialKey: true },
         });
 
-        if (!productRecord) {
+        if (!productRecord || productRecord.potentialKey) {
           throw new ApiError(
             `Produk dengan ID ${productId} tidak ditemukan.`,
             404,
@@ -573,6 +575,9 @@ export class QuotationService {
     }
     // D. BUKA TRANSAKSI UNTUK MENYIMPAN KE DATABASE
     const newQuotation = await this.prisma.$transaction(async (tx) => {
+      for (const [index, itemData] of itemsToCreate.entries()) {
+        itemData.potentialProductId = await resolvePotentialProduct(tx, { ...data.items[index], productId: itemData.productId }, itemData.productName);
+      }
       const salesUserId = await resolveInitialSalesOwner(tx, actorUserId);
       const quotationNumber = await this.generateQuotationNumber(
         tx,
@@ -788,10 +793,10 @@ export class QuotationService {
               where: {
                 id: productId,
               },
-              select: quotationProductSelect,
+              select: { ...quotationProductSelect, potentialKey: true },
             });
 
-            if (!productRecord) {
+            if (!productRecord || productRecord.potentialKey) {
               throw new ApiError(
                 `Produk dengan ID ${productId} tidak ditemukan.`,
                 404,
@@ -926,6 +931,9 @@ export class QuotationService {
           });
         }
 
+        for (const [index, itemData] of itemsToCreate.entries()) {
+          itemData.potentialProductId = await resolvePotentialProduct(tx, { ...items[index], productId: itemData.productId }, itemData.productName);
+        }
         // Validasi dulu seluruh item sebelum mengganti data lama.
         await tx.quotationItem.deleteMany({ where: { quotationId: id } });
         for (const itemData of itemsToCreate) {

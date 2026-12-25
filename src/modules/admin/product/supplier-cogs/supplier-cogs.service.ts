@@ -79,7 +79,7 @@ export class SupplierCogsService {
       const product = await this.prisma.product.findUnique({
         where: { id: data.productId },
       });
-      if (!product) {
+      if (!product || product.potentialKey) {
         throw new ApiError("Product tidak ditemukan", 400);
       }
     }
@@ -166,7 +166,7 @@ export class SupplierCogsService {
       const product = await this.prisma.product.findUnique({
         where: { id: data.productId },
       });
-      if (!product) {
+      if (!product || product.potentialKey) {
         throw new ApiError("Product tidak ditemukan", 400);
       }
     }

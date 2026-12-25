@@ -1,3 +1,4 @@
+import { multipartLimits } from "../../../middleware/multipart-limits";
 import { Router } from "express";
 import { autoInjectable } from "tsyringe";
 import { SalesController } from "./sales.controller";
@@ -12,7 +13,7 @@ import { parseFormData } from "../../../middleware/parseFormData.middleware";
 import { autoVerifyPermission } from "../../../middleware/permission.middleware";
 import { validateBody } from "../../../middleware/validation.middleware";
 
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({ storage: multer.memoryStorage(), limits: multipartLimits(5, 1) });
 
 @autoInjectable()
 export class SalesRouter {

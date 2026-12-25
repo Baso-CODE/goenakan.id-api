@@ -1,9 +1,9 @@
+import { ApiError } from "../../../utils/api-error";
 import { NextFunction, Request, Response } from "express";
 import { injectable } from "tsyringe";
 
 import { PrismaService } from "../../prisma/prisma.service";
 import { WebOrderService } from "./web-order.service";
-import { hideWebsiteMetaContext } from "../../tracking-outbox/website-meta-purchase.helper";
 
 @injectable()
 export class WebOrderController {
@@ -135,10 +135,7 @@ export class WebOrderController {
 
       const guestToken = this.getGuestOrderToken(req);
 
-      // WAJIB verifikasi akses sebelum mengambil detail
-      await this.orderService.assertOrderAccess(orderId, profileId, guestToken);
-
-      const order = await this.orderService.getOrderDetail(profileId, orderId);
+      const order = await this.orderService.getOrderDetail(profileId, orderId, guestToken);
 
       res.status(200).json({
         success: true,
@@ -178,7 +175,7 @@ export class WebOrderController {
 
       res.status(200).json({
         success: true,
-        data: hideWebsiteMetaContext(result),
+        data: result,
         message: "Pesanan berhasil dibatalkan",
       });
     } catch (error) {
@@ -199,10 +196,7 @@ export class WebOrderController {
 
       const guestToken = this.getGuestOrderToken(req);
 
-      // Jangan izinkan akses pembayaran hanya dengan UUID order
-      await this.orderService.assertOrderAccess(orderId, profileId, guestToken);
-
-      const transaction = await this.orderService.createPayment(orderId);
+      const transaction = await this.orderService.createPayment(orderId, profileId, guestToken);
 
       res.status(200).json({
         success: true,
@@ -217,7 +211,7 @@ export class WebOrderController {
   // =====================================================
   // 5. MIDTRANS WEBHOOK
   // Tidak membutuhkan guest token / session customer
-  // Validasi notifikasi dilakukan oleh Midtrans SDK
+  // Validasi signature + status API dilakukan di service
   // =====================================================
   midtransWebhook = async (req: Request, res: Response) => {
     try {
@@ -227,11 +221,11 @@ export class WebOrderController {
         status: "ok",
       });
     } catch (error) {
-      console.error("[MIDTRANS WEBHOOK ERROR]", error);
-
-      res.status(500).json({
-        error: "Internal Server Error",
-      });
+      const status = error instanceof ApiError && [401, 404].includes(error.status)
+        ? error.status : 503;
+      // No payload, provider response, credential or raw SDK error in logs.
+      console.error("[MIDTRANS WEBHOOK] Notification not accepted", { status });
+      res.status(status).json({ error: status === 503 ? "Payment verification unavailable" : "Invalid notification" });
     }
   };
 }

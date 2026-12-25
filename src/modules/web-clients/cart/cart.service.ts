@@ -1,3 +1,4 @@
+import { checkoutUnitRupiah, lookupCheckoutAttribute } from "../web-order/payment-integrity.helper";
 import { injectable } from "tsyringe";
 import { ApiError } from "../../../utils/api-error";
 import { isAirFreight, isPositiveIntegerQuantity, minimumFromTiers, minimumOrderQuantityError, resolveMinimumOrderQuantity } from "../../../utils/minimum-order-quantity";
@@ -36,9 +37,10 @@ export class CartService {
     const cart = await this.getOrCreateCart(profileId);
 
     const rawCart = await this.prisma.cart.findUnique({
-      where: { id: cart.id },
+      where: { id: cart.id, profileId },
       include: {
         items: {
+          where: { product: { potentialKey: null } },
           orderBy: { createdAt: "desc" },
           include: {
             product: {
@@ -218,19 +220,15 @@ export class CartService {
           for (const [attrName, attrValue] of attrEntries) {
             if (!attrValue) continue;
 
-            const dbAttrVal = await this.prisma.productAttributeValue.findFirst(
-              {
+            const dbAttrVal = await lookupCheckoutAttribute(String(attrValue), filter =>
+              this.prisma.productAttributeValue.findFirst({
                 where: {
                   productId: item.productId,
-                  attribute: {
-                    name: { equals: attrName },
-                  },
-                  attributeValue: {
-                    value: { contains: String(attrValue) },
-                  },
+                  attribute: { name: { equals: attrName } },
+                  attributeValue: { value: filter },
                 },
                 include: { attributeValue: true },
-              },
+              }),
             );
 
             if (dbAttrVal) {
@@ -250,6 +248,7 @@ export class CartService {
         customData.resolvedAttributes = resolvedAttributes;
 
         // F. Konversi Harga Total Unit ke Mata Uang Target
+        calculatedPriceIdr = checkoutUnitRupiah(calculatedPriceIdr) ?? calculatedPriceIdr;
         const finalConvertedPrice = parseFloat(
           (calculatedPriceIdr * conversionRate).toFixed(2),
         );
@@ -308,9 +307,9 @@ export class CartService {
   ) {
     const product = await this.prisma.product.findUnique({
       where: { id: productId },
-      select: { name: true, priceTiers: true },
+      select: { name: true, priceTiers: true, potentialKey: true },
     });
-    if (!product) throw new ApiError("Produk tidak ditemukan.", 404);
+    if (!product || product.potentialKey) throw new ApiError("Produk tidak ditemukan.", 404);
 
     const variant = variantId
       ? await this.prisma.productVariant.findUnique({
@@ -421,6 +420,10 @@ export class CartService {
 
     // Only guest-cart synchronization may preserve a legacy below-MOQ row
     // as a draft. Checkout always revalidates, and the user can repair it.
+    if (preserveLegacyQuantity) {
+      const product = await this.prisma.product.findUnique({ where: { id: data.productId }, select: { potentialKey: true } });
+      if (!product || product.potentialKey) throw new ApiError("Produk tidak ditemukan.", 404);
+    }
     if (!preserveLegacyQuantity) {
       await this.assertCartMinimum(
         data.productId,
@@ -436,6 +439,7 @@ export class CartService {
       return this.prisma.cartItem.update({
         where: {
           id: existingItem.id,
+          cartId: cart.id,
         },
         data: {
           quantity: {
@@ -551,7 +555,7 @@ export class CartService {
           },
         });
 
-        if (!dbProduct) return null;
+        if (!dbProduct || dbProduct.potentialKey) return null;
 
         let productName = dbProduct.name;
         if (lang === "en") {
@@ -647,18 +651,14 @@ export class CartService {
           for (const [attrName, attrValue] of attrEntries) {
             if (!attrValue) continue;
 
-            const dbAttrVal = await this.prisma.productAttributeValue.findFirst(
-              {
+            const dbAttrVal = await lookupCheckoutAttribute(String(attrValue), filter =>
+              this.prisma.productAttributeValue.findFirst({
                 where: {
                   productId: item.productId,
-                  attribute: {
-                    name: { equals: attrName },
-                  },
-                  attributeValue: {
-                    value: { contains: String(attrValue) },
-                  },
+                  attribute: { name: { equals: attrName } },
+                  attributeValue: { value: filter },
                 },
-              },
+              }),
             );
 
             if (dbAttrVal) {
@@ -669,6 +669,7 @@ export class CartService {
           }
         }
 
+        calculatedPriceIdr = checkoutUnitRupiah(calculatedPriceIdr) ?? calculatedPriceIdr;
         const finalConvertedPrice = parseFloat(
           (calculatedPriceIdr * conversionRate).toFixed(2),
         );
@@ -733,7 +734,7 @@ export class CartService {
     });
 
     if (!existingItem) {
-      throw new Error("Cart item not found or unauthorized");
+      throw new ApiError("Cart item not found or unauthorized", 404);
     }
 
     await this.assertCartMinimum(
@@ -744,7 +745,7 @@ export class CartService {
     );
 
     return this.prisma.cartItem.update({
-      where: { id: cartItemId },
+      where: { id: cartItemId, cartId: cart.id },
       data: {
         quantity:
           data.quantity !== undefined ? data.quantity : existingItem.quantity,
@@ -770,11 +771,11 @@ export class CartService {
     });
 
     if (!existingItem) {
-      throw new Error("Cart item not found or unauthorized");
+      throw new ApiError("Cart item not found or unauthorized", 404);
     }
 
     return this.prisma.cartItem.delete({
-      where: { id: cartItemId },
+      where: { id: cartItemId, cartId: cart.id },
     });
   }
 

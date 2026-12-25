@@ -1,3 +1,5 @@
+import { ApiError } from "../../../utils/api-error";
+import { multipartLimits } from "../../../middleware/multipart-limits";
 import { NextFunction, Request, Response, Router } from "express";
 import multer from "multer";
 import { autoInjectable } from "tsyringe";
@@ -21,13 +23,10 @@ import { UserController } from "./userManagement.controller";
 // ==========================================
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: {
-    fileSize: 5 * 1024 * 1024,
-    files: 1,
-  },
+  limits: multipartLimits(5, 1),
   fileFilter: (_req, file, cb) => {
     if (!file.mimetype.startsWith("image/")) {
-      return cb(new Error("File harus berupa gambar"));
+      return cb(new ApiError("File harus berupa gambar", 400));
     }
 
     cb(null, true);
@@ -39,16 +38,13 @@ const upload = multer({
 // ==========================================
 const uploadSignature = multer({
   storage: multer.memoryStorage(),
-  limits: {
-    fileSize: 2 * 1024 * 1024,
-    files: 1,
-  },
+  limits: multipartLimits(2, 1),
   fileFilter: (_req, file, cb) => {
     const allowedTypes = ["image/png", "image/jpeg", "image/webp"];
 
     if (!allowedTypes.includes(file.mimetype)) {
       return cb(
-        new Error("Tanda tangan harus menggunakan PNG, JPG, atau WebP."),
+        new ApiError("Tanda tangan harus menggunakan PNG, JPG, atau WebP.", 400),
       );
     }
 
