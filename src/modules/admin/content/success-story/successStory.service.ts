@@ -11,6 +11,16 @@ import {
   UpdateSuccessStoryDTO,
 } from "./dto/successStory.dto";
 
+import {
+  assertStoryClientsExist,
+  extraStoryClients,
+  parseStoryClientSelection,
+  storyByClientWhere,
+  storyClientFields,
+  storyClientSearchWhere,
+  storyClientsInclude,
+} from "./success-story-clients";
+
 export interface SuccessStoryFiles {
   heroImage?: Express.Multer.File;
   media1?: Express.Multer.File;
@@ -93,24 +103,17 @@ export class SuccessStoryService {
         orderBy: { createdAt: "desc" },
         skip,
         take,
-        include: {
-          client: { include: { b2b: true, b2c: true } },
-        },
+        include: storyClientsInclude,
       }),
       this.prisma.successStory.count(),
     ]);
 
     const formattedData = stories.map((story) => {
       const isEn = locale === "en";
-      let clientName = "-";
-      if (story.client?.b2b) clientName = story.client.b2b.companyName;
-      else if (story.client?.b2c) clientName = story.client.b2c.name;
-
       return {
         id: story.id,
         slug: story.slug,
-        clientId: story.clientId,
-        clientName: clientName,
+        ...storyClientFields(story),
         title: isEn && story.titleEn ? story.titleEn : story.titleId,
         heroImageUrl: story.heroImageUrl,
         createdAt: story.createdAt,
@@ -132,6 +135,13 @@ export class SuccessStoryService {
   // CREATE SUCCESS STORY - DEEPL TRANSLATION
   // ====================================================================
   async create(data: CreateSuccessStoryDTO) {
+    const selection = parseStoryClientSelection(data, true);
+    if (!selection) throw new ApiError("Pilih minimal satu klien", 400);
+    const found = await this.prisma.client.findMany({
+      where: { id: { in: selection.ids } },
+      select: { id: true },
+    });
+    assertStoryClientsExist(selection.ids, found);
     // =====================================================
     // 1. VALIDATION
     // =====================================================
@@ -204,12 +214,16 @@ export class SuccessStoryService {
           mainContentHtmlId: data.mainContentHtmlId,
           mainContentHtmlEn,
 
-          // Client Relation
-          client: {
-            connect: {
-              id: data.clientId,
+          // Primary client remains compatible with legacy consumers.
+          client: { connect: { id: selection.ids[0] } },
+          ...(selection.ids.length > 1 && {
+            additionalClients: {
+              create: extraStoryClients(selection.ids).map(({ clientId, position }) => ({
+                position,
+                client: { connect: { id: clientId } },
+              })),
             },
-          },
+          }),
 
           // Hero Image
           heroImageUrl: heroUrl,
@@ -222,14 +236,20 @@ export class SuccessStoryService {
           media2Url: media2?.url ?? (data.media2Url || null),
           media2PublicId,
         },
+        include: storyClientsInclude,
       });
 
-      return result;
+      const { additionalClients: _additionalClients, ...record } = result;
+      return { ...record, ...storyClientFields(result) };
     } catch (error: any) {
       console.error("🔥 ERROR CREATING SUCCESS STORY:", error);
 
       if (error instanceof ApiError) {
         throw error;
+      }
+
+      if (error.code === "P2025" || error.code === "P2003") {
+        throw new ApiError("Salah satu klien tidak ditemukan atau sudah berubah", 400);
       }
 
       if (error.code === "P2002") {
@@ -249,6 +269,7 @@ export class SuccessStoryService {
   // UPDATE SUCCESS STORY - SMART DEEPL TRANSLATION
   // ====================================================================
   async update(id: string, data: UpdateSuccessStoryDTO) {
+    const selection = parseStoryClientSelection(data, false);
     // =====================================================
     // 1. GET EXISTING DATA
     // =====================================================
@@ -259,6 +280,14 @@ export class SuccessStoryService {
 
     if (!existing) {
       throw new ApiError("Success Story not found", 404);
+    }
+
+    if (selection) {
+      const found = await this.prisma.client.findMany({
+        where: { id: { in: selection.ids } },
+        select: { id: true },
+      });
+      assertStoryClientsExist(selection.ids, found);
     }
 
     // =====================================================
@@ -409,51 +438,75 @@ export class SuccessStoryService {
     let updated;
 
     try {
-      updated = await this.prisma.successStory.update({
-        where: { id },
+      updated = await this.prisma.$transaction(async (tx) => {
+        // Write/lock the existing story first; then replace its link rows atomically.
+        await tx.successStory.update({
+          where: { id },
+          data: {
+            // Title + Slug
+            ...(data.titleId !== undefined && {
+              titleId: data.titleId,
+              titleEn,
+              slug: updatedSlug,
+            }),
 
-        data: {
-          // Title + Slug
-          ...(data.titleId !== undefined && {
-            titleId: data.titleId,
-            titleEn,
-            slug: updatedSlug,
-          }),
+            // No client fields in PATCH means preserve existing associations.
+            ...(selection && {
+              client: { connect: { id: selection.ids[0] } },
+            }),
 
-          // Client
-          ...(data.clientId !== undefined && {
-            clientId: data.clientId,
-          }),
+            // Side Content
+            ...(data.sideContentHtmlId !== undefined && {
+              sideContentHtmlId: data.sideContentHtmlId,
+              sideContentHtmlEn,
+            }),
 
-          // Side Content
-          ...(data.sideContentHtmlId !== undefined && {
-            sideContentHtmlId: data.sideContentHtmlId,
-            sideContentHtmlEn,
-          }),
+            // Main Content
+            ...(data.mainContentHtmlId !== undefined && {
+              mainContentHtmlId: data.mainContentHtmlId,
+              mainContentHtmlEn,
+            }),
 
-          // Main Content
-          ...(data.mainContentHtmlId !== undefined && {
-            mainContentHtmlId: data.mainContentHtmlId,
-            mainContentHtmlEn,
-          }),
+            // Hero Image
+            heroImageUrl,
+            heroImagePublicId,
 
-          // Hero Image
-          heroImageUrl,
-          heroImagePublicId,
+            // Additional Media
+            media1Url,
+            media1PublicId,
 
-          // Additional Media
-          media1Url,
-          media1PublicId,
-
-          media2Url,
-          media2PublicId,
-        },
+            media2Url,
+            media2PublicId,
+          },
+        });
+        if (selection?.kind === "all") {
+          await tx.successStoryClient.deleteMany({ where: { successStoryId: id } });
+          const extras = extraStoryClients(selection.ids);
+          if (extras.length) {
+            await tx.successStoryClient.createMany({
+              data: extras.map((extra) => ({ successStoryId: id, ...extra })),
+            });
+          }
+        } else if (selection?.kind === "legacy") {
+          // Old callers can change the primary without silently removing other clients.
+          await tx.successStoryClient.deleteMany({
+            where: { successStoryId: id, clientId: selection.ids[0] },
+          });
+        }
+        return tx.successStory.findUniqueOrThrow({
+          where: { id },
+          include: storyClientsInclude,
+        });
       });
     } catch (error: any) {
       console.error("🔥 ERROR UPDATING SUCCESS STORY:", error);
 
       if (error instanceof ApiError) {
         throw error;
+      }
+
+      if (error.code === "P2025" || error.code === "P2003") {
+        throw new ApiError("Salah satu klien tidak ditemukan atau sudah berubah", 400);
       }
 
       if (error.code === "P2002") {
@@ -500,7 +553,8 @@ export class SuccessStoryService {
     // 10. RETURN UPDATED RECORD
     // =====================================================
 
-    return updated;
+    const { additionalClients: _additionalClients, ...record } = updated;
+    return { ...record, ...storyClientFields(updated) };
   }
   // === GET BY CLIENT PUBLIC ===
   async getByClientPublic(
@@ -511,30 +565,24 @@ export class SuccessStoryService {
     const take = 9;
     const skip = (page - 1) * take;
 
+    const where = storyByClientWhere(clientId);
     const [stories, totalItems] = await Promise.all([
       this.prisma.successStory.findMany({
-        where: { clientId },
+        where,
         orderBy: { createdAt: "desc" },
         skip,
         take,
-        include: {
-          client: { include: { b2b: true, b2c: true } },
-        },
+        include: storyClientsInclude,
       }),
-      this.prisma.successStory.count({ where: { clientId } }),
+      this.prisma.successStory.count({ where }),
     ]);
 
     const formattedData = stories.map((story) => {
       const isEn = locale === "en";
-      let clientName = "-";
-      if (story.client?.b2b) clientName = story.client.b2b.companyName;
-      else if (story.client?.b2c) clientName = story.client.b2c.name;
-
       return {
         id: story.id,
         slug: story.slug,
-        clientId: story.clientId,
-        clientName: clientName,
+        ...storyClientFields(story),
         title: isEn && story.titleEn ? story.titleEn : story.titleId,
         heroImageUrl: story.heroImageUrl,
         createdAt: story.createdAt,
@@ -556,24 +604,17 @@ export class SuccessStoryService {
   async getBySlugPublic(slug: string, locale: string = "id") {
     const story = await this.prisma.successStory.findUnique({
       where: { slug },
-      include: {
-        client: { include: { b2b: true, b2c: true } },
-      },
+      include: storyClientsInclude,
     });
 
     if (!story) throw new ApiError("Cerita tidak ditemukan", 404);
 
     const isEn = locale === "en";
-    let clientName = "-";
-    if (story.client?.b2b) clientName = story.client.b2b.companyName;
-    else if (story.client?.b2c) clientName = story.client.b2c.name;
-
     return {
       data: {
         id: story.id,
         slug: story.slug,
-        clientId: story.clientId,
-        clientName: clientName,
+        ...storyClientFields(story),
         title: isEn && story.titleEn ? story.titleEn : story.titleId,
         sideContentHtml:
           isEn && story.sideContentHtmlEn
@@ -597,16 +638,7 @@ export class SuccessStoryService {
     const take = Number(query.take) || 10;
     const skip = (page - 1) * take;
 
-    const where: any = {};
-    if (query.search) {
-      where.OR = [
-        { titleId: { contains: query.search } },
-        {
-          client: { b2b: { is: { companyName: { contains: query.search } } } },
-        },
-        { client: { b2c: { is: { name: { contains: query.search } } } } },
-      ];
-    }
+    const where = query.search ? storyClientSearchWhere(query.search) : {};
 
     const count = await this.prisma.successStory.count({ where });
     const data = await this.prisma.successStory.findMany({
@@ -615,6 +647,8 @@ export class SuccessStoryService {
       take,
       orderBy: { createdAt: "desc" },
       include: {
+        ...storyClientsInclude,
+        // Preserve the pre-existing primary client shape for authenticated admin list.
         client: {
           include: {
             b2b: { select: { companyName: true } },
@@ -625,10 +659,8 @@ export class SuccessStoryService {
     });
 
     const formattedData = data.map((story) => {
-      let clientName = "-";
-      if (story.client?.b2b) clientName = story.client.b2b.companyName;
-      else if (story.client?.b2c) clientName = story.client.b2c.name;
-      return { ...story, clientName };
+      const { additionalClients: _additionalClients, ...record } = story;
+      return { ...record, ...storyClientFields(story) };
     });
 
     const meta = this.pagination.generateMeta({ count, page, take });
@@ -639,10 +671,14 @@ export class SuccessStoryService {
   async getById(id: string) {
     const story = await this.prisma.successStory.findUnique({
       where: { id },
-      include: { client: { include: { b2b: true, b2c: true } } },
+      include: {
+        ...storyClientsInclude,
+        client: { include: { b2b: true, b2c: true } },
+      },
     });
     if (!story) throw new ApiError("Success Story not found", 404);
-    return story;
+    const { additionalClients: _additionalClients, ...record } = story;
+    return { ...record, ...storyClientFields(story) };
   }
 
   // === DELETE ===

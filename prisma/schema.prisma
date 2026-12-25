@@ -400,6 +400,7 @@ model Client {
   replacementOrders ReplacementOrder[]
   sampleHistories   SampleProductHistory[]
   successStories    SuccessStory[]
+  additionalSuccessStories SuccessStoryClient[]
   crmLeads          CrmLead[]
   crmLeadCycles     CrmLeadCycle[]
 
@@ -2663,6 +2664,7 @@ model SuccessStory {
   // === Relasi ke Client ===
   clientId String
   client   Client @relation(fields: [clientId], references: [id])
+  additionalClients SuccessStoryClient[]
 
   // === Teks Dwibahasa ===
   titleId String
@@ -2688,6 +2690,20 @@ model SuccessStory {
   updatedAt DateTime @updatedAt
 
   @@map("success_stories")
+}
+
+// Preserve the primary clientId on legacy stories; only secondary selections live here.
+model SuccessStoryClient {
+  successStoryId String
+  clientId       String
+  position       Int
+  successStory   SuccessStory @relation(fields: [successStoryId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  client         Client @relation(fields: [clientId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@id([successStoryId, clientId])
+  @@unique([successStoryId, position], map: "success_story_clients_story_position_key")
+  @@index([clientId])
+  @@map("success_story_clients")
 }
 
 model WhatsappMessage {

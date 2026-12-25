@@ -1,4 +1,5 @@
-import { IsNotEmpty, IsOptional, IsString } from "class-validator";
+import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsNotEmpty, IsOptional, IsString, MaxLength, ValidateIf } from "class-validator";
+import { MAX_STORY_CLIENTS } from "../success-story-clients";
 
 export class CreateSuccessStoryDTO {
   @IsOptional()
@@ -11,9 +12,21 @@ export class CreateSuccessStoryDTO {
   @IsString()
   media2AssetId?: string;
 
-  @IsNotEmpty()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
-  clientId!: string;
+  @IsNotEmpty()
+  @MaxLength(191)
+  clientId?: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_STORY_CLIENTS)
+  @ArrayUnique()
+  @IsString({ each: true })
+  @IsNotEmpty({ each: true })
+  @MaxLength(191, { each: true })
+  clientIds?: string[];
 
   @IsNotEmpty()
   @IsString()
@@ -51,9 +64,21 @@ export class UpdateSuccessStoryDTO {
   @IsString()
   media2AssetId?: string;
 
-  @IsOptional()
+  @ValidateIf((_object, value) => value !== undefined)
   @IsString()
+  @IsNotEmpty()
+  @MaxLength(191)
   clientId?: string;
+
+  @ValidateIf((_object, value) => value !== undefined)
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_STORY_CLIENTS)
+  @ArrayUnique()
+  @IsString({ each: true })
+  @IsNotEmpty({ each: true })
+  @MaxLength(191, { each: true })
+  clientIds?: string[];
 
   @IsOptional()
   @IsString()
