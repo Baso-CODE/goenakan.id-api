@@ -23,7 +23,7 @@ export class CustomerAddressService {
     });
 
     if (!address) {
-      throw new Error("Alamat tidak ditemukan atau Anda tidak memiliki akses.");
+      throw new ApiError("Alamat tidak ditemukan atau Anda tidak memiliki akses.", 404);
     }
 
     return address;
@@ -94,7 +94,7 @@ export class CustomerAddressService {
     }
 
     return this.prisma.customerAddress.update({
-      where: { id: addressId },
+      where: { id: addressId, profileId },
       data: {
         label: values.label,
         recipient: values.recipient,
@@ -122,14 +122,14 @@ export class CustomerAddressService {
 
       if (fallbackAddress) {
         await this.prisma.customerAddress.update({
-          where: { id: fallbackAddress.id },
+          where: { id: fallbackAddress.id, profileId },
           data: { isDefault: true },
         });
       }
     }
 
     return this.prisma.customerAddress.delete({
-      where: { id: addressId },
+      where: { id: addressId, profileId },
     });
   }
 
@@ -144,7 +144,7 @@ export class CustomerAddressService {
       });
 
       return tx.customerAddress.update({
-        where: { id: addressId },
+        where: { id: addressId, profileId },
         data: { isDefault: true },
       });
     });

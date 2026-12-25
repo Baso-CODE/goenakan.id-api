@@ -8,7 +8,7 @@ import { ApiError } from "../../../utils/api-error";
 import { MediaLibraryService } from "./media-library.service";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: {
-  fileSize: 10 * 1024 * 1024, files: 1, fields: 0, parts: 2,
+  ...{ fieldArrayIndexLimit: 1 }, fileSize: 10 * 1024 * 1024, files: 1, fields: 0, parts: 2,
 } }).single("image");
 
 @autoInjectable()

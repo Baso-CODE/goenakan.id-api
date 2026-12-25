@@ -1,3 +1,4 @@
+import { assertPotentialSample, potentialProductSelect } from "../potential-product/potential-product.helper";
 import * as ExcelJS from "exceljs";
 import { injectable } from "tsyringe";
 import { resolveOrderSalesOwner } from "../sales-ownership/sales-ownership.helper";
@@ -138,6 +139,7 @@ export class OrderService {
         throw new ApiError(`Product with ID ${item.productId} not found`, 404);
       }
 
+      assertPotentialSample(product, orderCore.salesCategory, item);
       const resolvedVariantId = validateOrderProductVariant(
         product,
         item.selectedAttributes,
@@ -552,6 +554,7 @@ export class OrderService {
           );
         }
 
+        assertPotentialSample(product, existingOrder.salesCategory, item);
         const finalPrice = Number(item.price);
 
         const variantId =
@@ -905,7 +908,7 @@ export class OrderService {
     const order = await this.prisma.order.findUnique({
       where: { id },
       include: {
-        products: true,
+        products: { include: { product: { select: { ...potentialProductSelect, potentialKey: true } } } },
         sampleFollowUps: {
           orderBy: { createdAt: "asc" },
         },
@@ -958,7 +961,9 @@ export class OrderService {
           } catch {}
         }
 
+        const { potentialKey, ...potentialProduct } = p.product;
         return {
+          potentialProduct: potentialKey ? potentialProduct : null,
           productId: p.productId,
           variantId: p.variantId || "",
           quantity: p.quantity,

@@ -400,6 +400,7 @@ model Client {
   replacementOrders ReplacementOrder[]
   sampleHistories   SampleProductHistory[]
   successStories    SuccessStory[]
+  additionalSuccessStories SuccessStoryClient[]
   crmLeads          CrmLead[]
   crmLeadCycles     CrmLeadCycle[]
 
@@ -576,6 +577,8 @@ model Product {
   invoiceItems          InvoiceItem[]
   orderProducts         OrderProduct[]
   quotationItems        QuotationItem[]
+  potentialKey          String?                   @unique @db.VarChar(64)
+  potentialQuotationItems QuotationItem[]         @relation("PotentialQuotationProduct")
   cashflowRevenue       CashflowRevenue[]
   images                ProductImage[]
   videos                ProductVideo[]
@@ -1886,6 +1889,8 @@ model QuotationItem {
   quotationId String
   productId   String?
   product     Product?        @relation(fields: [productId], references: [id])
+  potentialProductId String?
+  potentialProduct Product? @relation("PotentialQuotationProduct", fields: [potentialProductId], references: [id], onDelete: Restrict)
   variantId   String?
   variant     ProductVariant? @relation(fields: [variantId], references: [id])
   productName String
@@ -1903,6 +1908,7 @@ model QuotationItem {
   quotation     Quotation           @relation(fields: [quotationId], references: [id], onDelete: Cascade)
   tiers         QuotationItemTier[]
 
+  @@index([potentialProductId])
   @@map("quotation_items")
 }
 
@@ -1952,6 +1958,7 @@ model Currency {
   quotations          Quotation[]
   vendorPrices        VendorPriceRecord[]
   financeTransactions FinanceTransaction[]
+  operationalBills    OperationalBill[]
 
   @@map("currencies")
 }
@@ -2247,6 +2254,49 @@ model FinanceTransaction {
   updatedAt DateTime @updatedAt
 
   @@map("finance_transactions")
+}
+
+// Confirmed operational obligations, separate from the cash ledger.
+enum OperationalBillStatus {
+  UNPAID
+  PAID
+  CANCELLED
+}
+
+model OperationalBill {
+  id             String                @id @default(uuid())
+  provider       String                @db.VarChar(120)
+  reference      String                @db.VarChar(120)
+  name           String                @db.VarChar(180)
+  amount         Decimal               @db.Decimal(18, 2)
+  currencyCode   String
+  currency       Currency              @relation(fields: [currencyCode], references: [code], onDelete: Restrict)
+  dueDate        DateTime              @db.Date
+  status         OperationalBillStatus @default(UNPAID)
+  note           String?               @db.VarChar(1000)
+  version        Int                   @default(1)
+  createdBy      String
+  updatedBy      String
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  events         OperationalBillEvent[]
+
+  @@unique([provider, reference])
+  @@index([status, dueDate, currencyCode])
+  @@map("operational_bills")
+}
+
+model OperationalBillEvent {
+  id         String          @id @default(uuid())
+  billId     String
+  bill       OperationalBill @relation(fields: [billId], references: [id], onDelete: Restrict)
+  action     String          @db.VarChar(20)
+  actorId    String
+  snapshot   Json
+  createdAt  DateTime        @default(now())
+
+  @@index([billId, createdAt])
+  @@map("operational_bill_events")
 }
 
 model Cart {
@@ -2614,6 +2664,7 @@ model SuccessStory {
   // === Relasi ke Client ===
   clientId String
   client   Client @relation(fields: [clientId], references: [id])
+  additionalClients SuccessStoryClient[]
 
   // === Teks Dwibahasa ===
   titleId String
@@ -2639,6 +2690,20 @@ model SuccessStory {
   updatedAt DateTime @updatedAt
 
   @@map("success_stories")
+}
+
+// Preserve the primary clientId on legacy stories; only secondary selections live here.
+model SuccessStoryClient {
+  successStoryId String
+  clientId       String
+  position       Int
+  successStory   SuccessStory @relation(fields: [successStoryId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  client         Client @relation(fields: [clientId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@id([successStoryId, clientId])
+  @@unique([successStoryId, position], map: "success_story_clients_story_position_key")
+  @@index([clientId])
+  @@map("success_story_clients")
 }
 
 model WhatsappMessage {

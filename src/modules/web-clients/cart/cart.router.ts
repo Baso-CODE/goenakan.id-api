@@ -19,6 +19,10 @@ export class CartRouter {
 
     this.router.post(
       "/guest-calculate",
+      (_req, res, next) => {
+        res.setHeader("Cache-Control", "private, no-store");
+        next();
+      },
       this.cartController.calculateGuestCart,
     );
 

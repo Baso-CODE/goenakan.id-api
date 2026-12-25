@@ -1,5 +1,5 @@
-import { NextFunction, Request, Response } from "express";
-import { PermissionAction, PermissionModule } from "../config/permissions";
+import type { NextFunction, Request, Response } from "express";
+import type { PermissionAction, PermissionModule, PermissionName } from "../config/permissions";
 
 const METHOD_ACTION_MAP: Record<string, PermissionAction> = {
   GET: "read",
@@ -53,7 +53,7 @@ export const autoVerifyPermission = (
 
       next();
     } catch (error) {
-      console.error("Error in autoVerifyPermission middleware:", error);
+      console.error("Error in autoVerifyPermission middleware");
 
       res.status(500).json({
         message: "Internal server error in permission validation",
@@ -61,3 +61,15 @@ export const autoVerifyPermission = (
     }
   };
 };
+
+// Shared internal lookups used by multiple authorized modules.
+export const autoVerifyAnyPermission = (required: readonly PermissionName[]) =>
+  (req: Request, res: Response, next: NextFunction): void => {
+    const user = (req as import("./AuthenticatedUser").AuthenticatedRequest).user;
+    if (!user) { res.status(401).json({ message: "Unauthorized" }); return; }
+    if (user.role === "CUSTOMER" ||
+        (user.role !== "SUPER_ADMIN" && !required.some((name) => user.permissions?.includes(name)))) {
+      res.status(403).json({ message: "Forbidden" }); return;
+    }
+    next();
+  };

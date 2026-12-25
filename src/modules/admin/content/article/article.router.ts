@@ -1,3 +1,4 @@
+import { multipartLimits } from "../../../../middleware/multipart-limits";
 import { Router } from "express";
 import multer from "multer";
 import { autoInjectable } from "tsyringe";
@@ -10,9 +11,7 @@ import { requireMediaReadWhenSelected } from "../../media-library/media-selectio
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: {
-    fileSize: 10 * 1024 * 1024, // 10 MB
-  },
+  limits: multipartLimits(10, 2),
 });
 
 @autoInjectable()

@@ -51,6 +51,16 @@ export class CreateQuotationItemDTO {
   @IsOptional()
   @EmptyStringToUndefined
   @IsUUID()
+  potentialProductId?: string;
+
+  @IsOptional()
+  @EmptyStringToUndefined
+  @IsUUID()
+  potentialCategoryId?: string;
+
+  @IsOptional()
+  @EmptyStringToUndefined
+  @IsUUID()
   variantId?: string;
 
   @IsOptional()

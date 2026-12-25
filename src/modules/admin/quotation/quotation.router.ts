@@ -1,3 +1,5 @@
+import { multipartLimits } from "../../../middleware/multipart-limits";
+import { PotentialProductController } from "../potential-product/potential-product.controller";
 import { Router } from "express";
 import { autoInjectable } from "tsyringe";
 
@@ -14,7 +16,7 @@ import { validateBody } from "../../../middleware/validation.middleware";
 import { CreateFollowUpDTO } from "./dto/follow-up.dto";
 import { CreateQuotationDTO, UpdateQuotationDTO } from "./dto/quotation.dto";
 
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({ storage: multer.memoryStorage(), limits: multipartLimits(10, 50) });
 
 @autoInjectable()
 export class QuotationRouter {
@@ -23,6 +25,7 @@ export class QuotationRouter {
   constructor(
     private readonly quotationController: QuotationController,
     private readonly nextAuthMiddleware: NextAuthMiddleware,
+    private readonly potentialProductController: PotentialProductController,
   ) {
     this.initializeRoutes();
   }
@@ -35,6 +38,8 @@ export class QuotationRouter {
     // ==========================================
     this.router.use(this.nextAuthMiddleware.verifyNextAuthToken);
     this.router.use(autoVerifyPermission("quotation"));
+    this.router.get("/potential-products", this.potentialProductController.list);
+    this.router.get("/potential-products/categories", this.potentialProductController.categories);
 
     // ==========================================
     // QUOTATION ROUTES

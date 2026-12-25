@@ -1,3 +1,4 @@
+import { multipartLimits } from "../../../../middleware/multipart-limits";
 import { Router } from "express";
 import multer from "multer";
 import { autoInjectable } from "tsyringe";
@@ -7,13 +8,13 @@ import { requireProductMediaRead } from "./product-media-selection";
 import { debugMiddleware } from "../../../../middleware/debugMiddleware";
 import { NextAuthMiddleware } from "../../../../middleware/nextAuth.middleware";
 import { parseFormData } from "../../../../middleware/parseFormData.middleware";
-import { autoVerifyPermission } from "../../../../middleware/permission.middleware";
+import { autoVerifyPermission, autoVerifyAnyPermission } from "../../../../middleware/permission.middleware";
 import { requireMediaReadWhenSelected } from "../../media-library/media-selection";
 import { transformVariantFiles } from "../../../../middleware/transformVariantFiles";
 import { validateBody } from "../../../../middleware/validation.middleware";
 import { SyncMockupPayloadDto } from "./dto/syncMockups.dto";
 
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({ storage: multer.memoryStorage(), limits: multipartLimits(30, 64) });
 
 const productUploadFields = upload.fields([
   { name: "images", maxCount: 10 },
@@ -45,7 +46,18 @@ export class ProductRouter {
       this.productController.getBestSellerProducts,
     );
 
-    this.router.get("/order", this.productController.getAllProductsForOrder);
+    this.router.get("/order",
+      this.nextAuthMiddleware.verifyNextAuthToken,
+      autoVerifyAnyPermission([
+        "read_product", "create_product", "update_product",
+        "read_order", "create_order", "update_order",
+        "read_quotation", "create_quotation", "update_quotation",
+        "read_purchase_order", "create_purchase_order", "update_purchase_order",
+        "read_replacement_order", "create_replacement_order", "update_replacement_order",
+        "read_article", "create_article", "update_article",
+      ]),
+      this.productController.getAllProductsForOrder,
+    );
 
     this.router.get("/public", this.productController.getAllProductsPublic);
 

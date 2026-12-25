@@ -1,3 +1,4 @@
+import { multipartLimits } from "../../../../middleware/multipart-limits";
 import { Request, Response, NextFunction, Router } from "express";
 import multer from "multer";
 import { autoInjectable } from "tsyringe";
@@ -6,7 +7,7 @@ import { CrmNotificationController } from "./crmNotification.controller";
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 25 * 1024 * 1024 }, // Max 25MB attachment
+  limits: multipartLimits(25, 1), // Max 25MB attachment
 });
 
 @autoInjectable()

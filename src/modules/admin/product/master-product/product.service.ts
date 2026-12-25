@@ -628,7 +628,7 @@ export class ProductService {
       where: { id },
       include: { itemName: true },
     });
-    if (!existing) throw new ApiError("Product not found", 404);
+    if (!existing || existing.potentialKey) throw new ApiError("Product not found", 404);
 
     const { tagIds, ...productCore } = data;
 
@@ -945,6 +945,7 @@ export class ProductService {
       price: number | string;
     }[],
   ) {
+    if (await this.prisma.product.count({ where: { id, potentialKey: { not: null } } })) throw new ApiError("Potential Product tidak memiliki harga katalog.", 400);
     // 1. VALIDASI DATA (Sama seperti di createProduct)
     if (data.length > 0) {
       // Urutkan berdasarkan minQuantity
@@ -1085,6 +1086,7 @@ export class ProductService {
           },
         });
 
+        if (oldProduct?.potentialKey) throw new ApiError("Potential Product tidak memiliki harga katalog.", 400);
         const oldBasePrice = oldProduct?.basePrice
           ? Number(oldProduct.basePrice)
           : 0;
@@ -1371,6 +1373,7 @@ export class ProductService {
   async previewBatchPrices(data: BatchPriceModifierDTO) {
     const products = await this.prisma.product.findMany({
       where: {
+        potentialKey: null,
         currencyCode: data.targetCurrency,
         ...(data.productIds &&
           data.productIds.length > 0 && {
@@ -2107,10 +2110,10 @@ export class ProductService {
   async deleteProduct(id: string) {
     const product = await this.prisma.product.findUnique({
       where: { id },
-      select: { id: true, name: true },
+      select: { id: true, name: true, potentialKey: true },
     });
 
-    if (!product) {
+    if (!product || product.potentialKey) {
       throw new ApiError("Produk tidak ditemukan.", 404);
     }
 
@@ -2847,7 +2850,7 @@ export class ProductService {
   // === GET PRODUCT BY ID (INCLUDE MEDIA, VARIANTS, ATTRIBUTES, HIERARCHY) ===
   async getProductById(id: string) {
     const product = await this.prisma.product.findUnique({
-      where: { id },
+      where: { id, potentialKey: null },
       include: {
         category: true,
         itemCategory: true,
@@ -2960,7 +2963,7 @@ export class ProductService {
     startDate?: string;
     endDate?: string;
   }) {
-    const where: any = {};
+    const where: any = { potentialKey: null };
 
     // === Filter Pencarian ===
     if (query.search) {
@@ -3046,7 +3049,7 @@ export class ProductService {
     isCustom?: boolean | string;
   }) {
     try {
-      const where: any = {};
+      const where: any = { potentialKey: null };
 
       if (query?.categoryId) {
         where.categoryId = query.categoryId;
@@ -3305,7 +3308,7 @@ export class ProductService {
   async exportProductsToExcel(query: ProductExportQuery): Promise<Buffer> {
     const { startDate, endDate, search, categoryId, isCustom } = query;
 
-    const where: any = {};
+    const where: any = { potentialKey: null };
 
     if (startDate || endDate) {
       where.createdAt = {};
@@ -4025,6 +4028,7 @@ export class ProductService {
     lang?: string;
   }) {
     const where: any = {
+      potentialKey: null,
       isActive: true,
       category: { isActive: true },
     };
@@ -4303,6 +4307,7 @@ export class ProductService {
       const topSelling = await this.prisma.orderProduct.groupBy({
         by: ["productId"],
         _sum: { quantity: true },
+        where: { product: { potentialKey: null } },
         orderBy: {
           _sum: { quantity: "desc" },
         },
@@ -4337,6 +4342,7 @@ export class ProductService {
         rawProducts = await this.prisma.product.findMany({
           where: {
             id: { in: productIds },
+            potentialKey: null,
             isActive: true,
             category: { isActive: true },
           },
@@ -4348,6 +4354,7 @@ export class ProductService {
       if (rawProducts.length === 0) {
         rawProducts = await this.prisma.product.findMany({
           where: {
+            potentialKey: null,
             isActive: true,
             category: { isActive: true },
           },
@@ -4548,6 +4555,7 @@ export class ProductService {
       });
       if (
         !product ||
+        product.potentialKey ||
         !product.isActive ||
         (product.category && !product.category.isActive)
       ) {
@@ -4996,10 +5004,11 @@ export class ProductService {
         select: {
           id: true,
           categoryId: true,
+          potentialKey: true,
         },
       });
 
-      if (!targetProduct) {
+      if (!targetProduct || targetProduct.potentialKey) {
         throw new ApiError("Product not found", 404);
       }
 
@@ -5011,6 +5020,7 @@ export class ProductService {
           where: {
             categoryId: targetProduct.categoryId,
             id: { not: targetProduct.id },
+            potentialKey: null,
             isActive: true,
             category: { isActive: true },
           },

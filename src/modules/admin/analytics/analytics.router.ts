@@ -72,11 +72,22 @@ export class AnalyticsRouter {
     // URL: GET /api/analytics/operations?range=...
     // =========================================================================
     this.router.get("/operations", this.analyticsController.getOpsAnalytics);
+    this.router.get(
+      "/operations/orders",
+      autoVerifyPermission("order"),
+      this.analyticsController.getOperationOrders,
+    );
 
     // TAB 5: QUOTATION ANALYTICS
     this.router.get(
       "/quotations",
       this.analyticsController.getQuotationAnalytics,
+    );
+
+    this.router.get(
+      "/quotations/list",
+      autoVerifyPermission("quotation"),
+      this.analyticsController.getQuotationList,
     );
 
     // TAB 6: SAMPLE ANALYTICS

@@ -1,3 +1,4 @@
+import { multipartLimits } from "../../../middleware/multipart-limits";
 import { NextFunction, Request, Response, Router } from "express";
 import multer from "multer";
 import { autoInjectable } from "tsyringe";
@@ -8,7 +9,7 @@ import { autoVerifyPermission } from "../../../middleware/permission.middleware"
 import { validateBody } from "../../../middleware/validation.middleware";
 import { CreateClientDTO } from "./dto/createClient.dto";
 
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({ storage: multer.memoryStorage(), limits: multipartLimits(10, 1) });
 const parseClientPics = (req: Request, res: Response, next: NextFunction) => {
   if (typeof req.body?.pics === "string") {
     try {

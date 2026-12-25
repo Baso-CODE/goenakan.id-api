@@ -1,3 +1,4 @@
+import { multipartLimits } from "../../../../middleware/multipart-limits";
 import { Router } from "express";
 import { autoInjectable } from "tsyringe";
 
@@ -8,7 +9,7 @@ import { NextAuthMiddleware } from "../../../../middleware/nextAuth.middleware";
 import { autoVerifyPermission } from "../../../../middleware/permission.middleware";
 import { requireMediaReadWhenSelected } from "../../media-library/media-selection";
 
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({ storage: multer.memoryStorage(), limits: multipartLimits(10, 1) });
 
 @autoInjectable()
 export class ProductCategoryRouter {

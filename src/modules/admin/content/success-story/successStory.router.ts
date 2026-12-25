@@ -1,3 +1,4 @@
+import { multipartLimits } from "../../../../middleware/multipart-limits";
 import { Router } from "express";
 import multer from "multer";
 import { autoInjectable } from "tsyringe";
@@ -12,7 +13,7 @@ import {
 } from "./dto/successStory.dto";
 import { SuccessStoryController } from "./successStory.controller";
 
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({ storage: multer.memoryStorage(), limits: multipartLimits(30, 3) });
 
 const uploadFields = upload.fields([
   { name: "heroImage", maxCount: 1 },

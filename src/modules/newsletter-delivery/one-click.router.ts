@@ -17,7 +17,7 @@ export class NewsletterOneClickRouter {
       legacyHeaders: false,
     });
     const multipart = multer({
-      limits: { fields: 1, fieldSize: 128, files: 0, parts: 2 },
+      limits: { ...{ fieldArrayIndexLimit: 1 }, fields: 1, fieldSize: 128, files: 0, parts: 2 },
     }).none();
     this.router.post(
       "/unsubscribe-one-click",

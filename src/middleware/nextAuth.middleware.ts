@@ -38,6 +38,7 @@ export class NextAuthMiddleware {
     res: Response,
     next: NextFunction,
   ) => {
+    res.setHeader("Cache-Control", "private, no-store");
     try {
       const authHeader = req.headers.authorization;
 
@@ -51,9 +52,9 @@ export class NextAuthMiddleware {
       let payload: NextAuthTokenPayload;
 
       try {
-        const decoded = jwt.verify(token, secret);
+        const decoded = jwt.verify(token, secret, { algorithms: ["HS256"] });
 
-        if (!decoded || typeof decoded === "string") {
+        if (!decoded || typeof decoded === "string" || typeof decoded.exp !== "number" || !Number.isFinite(decoded.exp)) {
           throw new ApiError("Invalid token payload", 401);
         }
 
@@ -73,15 +74,15 @@ export class NextAuthMiddleware {
 
       const userId = payload.id || payload.sub;
 
-      if (!userId) {
+      if (typeof userId !== "string" || !userId) {
         throw new ApiError("Unauthorized: User ID not found in token", 401);
       }
 
-      if (!payload.roleId) {
+      if (typeof payload.roleId !== "string" || !payload.roleId) {
         throw new ApiError("Unauthorized: Role ID not found in token", 401);
       }
 
-      if (typeof payload.permissionVersion !== "number") {
+      if (!Number.isInteger(payload.permissionVersion)) {
         throw new ApiError("Permission version missing from token", 401);
       }
 
@@ -101,6 +102,7 @@ export class NextAuthMiddleware {
             select: {
               name: true,
               permissionVersion: true,
+              permissions: { select: { name: true } },
             },
           },
         },
@@ -112,6 +114,10 @@ export class NextAuthMiddleware {
 
       if (!currentUser.role) {
         throw new ApiError("Unauthorized: User role not found", 401);
+      }
+
+      if (currentUser.role.name === "CUSTOMER") {
+        throw new ApiError("Forbidden: Staff access required", 403);
       }
 
       const roleChanged = currentUser.roleId !== payload.roleId;
@@ -135,9 +141,7 @@ export class NextAuthMiddleware {
         email: currentUser.email || payload.email || "",
         role: currentUser.role.name,
         roleId: currentUser.roleId,
-        permissions: Array.isArray(payload.permissions)
-          ? payload.permissions
-          : [],
+        permissions: currentUser.role.permissions.map((permission) => permission.name),
       };
 
       next();

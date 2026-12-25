@@ -1,3 +1,4 @@
+import { multipartLimits } from "../../../../middleware/multipart-limits";
 import { Router } from "express";
 import multer from "multer";
 import { autoInjectable } from "tsyringe";
@@ -9,7 +10,7 @@ import { EventCategoryController } from "./event-category.controller";
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 }, // Limit 5MB
+  limits: multipartLimits(5, 1), // Limit 5MB
 });
 
 @autoInjectable()

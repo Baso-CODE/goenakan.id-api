@@ -1,11 +1,12 @@
 import { NextFunction, Request, Response } from "express";
 import { fromBuffer } from "file-type";
 import multer from "multer";
+import { multipartLimits } from "./multipart-limits";
 
 export const uploader = (fileLimit: number = 2) => {
   const storage = multer.memoryStorage();
 
-  const limits = { fileSize: fileLimit * 1024 * 1024 };
+  const limits = multipartLimits(fileLimit, 20);
 
   return multer({ storage, limits });
 };

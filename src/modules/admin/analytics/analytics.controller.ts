@@ -4,9 +4,12 @@ import { ApiError } from "../../../utils/api-error";
 
 import { NextFunction, Request, Response } from "express";
 import { injectable } from "tsyringe";
-import { AnalyticsFilterQuery } from "./analytics.helper";
+import { AnalyticsFilterQuery, isDateOnly, isValidCalendarDate } from "./analytics.helper";
 import { MarketingAnalyticsQuery } from "./marketing-analytics.service";
 import { AnalyticsService } from "./analytics.service";
+import { parseCustomerSegment } from "./customer-metrics.helper";
+import { parseQuotationListQuery } from "./quotation-metrics.helper";
+import { parseOperationOrdersQuery } from "./operations-drilldown.helper";
 
 // =========================================================================
 // CONSTANTS
@@ -84,10 +87,16 @@ export class AnalyticsController {
   ) => {
     try {
       const queryParams = this.parseFilterQuery(req, DEFAULT_RANGE);
+      const rawCustomerType = req.query.customerType;
+      if (rawCustomerType !== undefined &&
+          (typeof rawCustomerType !== "string" || !["all", "B2B", "B2C"].includes(rawCustomerType))) {
+        throw new ValidationError("Invalid customerType. Allowed: all, B2B, B2C.");
+      }
+      const customerType = parseCustomerSegment(rawCustomerType);
 
-      const data =
-        await this.analyticsService.getCustomerAnalyticsData(queryParams);
+      const data = await this.analyticsService.getCustomerAnalyticsData({ ...queryParams, customerType });
 
+      res.setHeader("Cache-Control", "private, no-store");
       res.status(200).json({
         success: true,
         data,
@@ -123,6 +132,23 @@ export class AnalyticsController {
     }
   };
 
+  // Read-only Sales Order drill-down, protected by analytics + order read permissions.
+  getOperationOrders = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      let query: ReturnType<typeof parseOperationOrdersQuery>;
+      try {
+        query = parseOperationOrdersQuery(req.query);
+      } catch (error) {
+        throw new ValidationError(error instanceof Error ? error.message : "Invalid operations query");
+      }
+      const data = await this.analyticsService.getOperationOrders(query);
+      res.setHeader("Cache-Control", "private, no-store");
+      res.status(200).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  };
+
   // ==========================================
   // TAB 5: QUOTATION ANALYTICS
   // ==========================================
@@ -137,6 +163,7 @@ export class AnalyticsController {
       const data =
         await this.analyticsService.getQuotationAnalyticsData(queryParams);
 
+      res.setHeader("Cache-Control", "private, no-store");
       res.status(200).json({
         success: true,
 
@@ -148,6 +175,23 @@ export class AnalyticsController {
           generatedAt: new Date().toISOString(),
         },
       });
+    } catch (error) {
+      next(error);
+    }
+  };
+
+  // Read-only quotation drill-down; analytics and quotation read permissions required.
+  getQuotationList = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      let query: ReturnType<typeof parseQuotationListQuery>;
+      try {
+        query = parseQuotationListQuery(req.query);
+      } catch (error) {
+        throw new ValidationError(error instanceof Error ? error.message : "Invalid quotation list query");
+      }
+      const data = await this.analyticsService.getQuotationList(query);
+      res.setHeader("Cache-Control", "private, no-store");
+      res.status(200).json({ success: true, data });
     } catch (error) {
       next(error);
     }
@@ -418,8 +462,15 @@ export class AnalyticsController {
         );
       }
 
-      const startStr = String(startDate);
-      const endStr = String(endDate);
+      if (typeof startDate !== "string" || typeof endDate !== "string") {
+        throw new ValidationError("startDate and endDate must be single date strings");
+      }
+      const startStr = startDate;
+      const endStr = endDate;
+      if ((isDateOnly(startStr) && !isValidCalendarDate(startStr)) ||
+          (isDateOnly(endStr) && !isValidCalendarDate(endStr))) {
+        throw new ValidationError("Invalid calendar date");
+      }
 
       // Validasi format date
       const startObj = new Date(startStr);
@@ -448,7 +499,8 @@ export class AnalyticsController {
       const maxRangeDays = 366;
       const diffDays =
         (endObj.getTime() - startObj.getTime()) / (1000 * 60 * 60 * 24);
-      if (diffDays > maxRangeDays) {
+      const isCalendarRange = isDateOnly(startStr) && isDateOnly(endStr);
+      if (diffDays + (isCalendarRange ? 1 : 0) > maxRangeDays) {
         throw new ValidationError(
           `Custom range cannot exceed ${maxRangeDays} days`,
         );

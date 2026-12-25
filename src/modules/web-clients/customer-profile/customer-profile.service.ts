@@ -64,7 +64,20 @@ export class CustomerProfileService {
 
   // 3. Update Profile
   async updateProfile(userId: string, data: UpdateCustomerProfileDTO) {
-    const { name, ...profileData } = data;
+    const name = Object.prototype.hasOwnProperty.call(data, "name") ? data.name : undefined;
+    // Explicit allowlist: never pass arbitrary request properties to Prisma,
+    // including role, userId, id, permissions or nested relations.
+    const profileData: UpdateCustomerProfileDTO = {};
+    const allowed = ["accountType", "phone", "picName", "picPhone", "companyName", "department", "avatarUrl"] as const;
+    for (const key of allowed) {
+      if (Object.prototype.hasOwnProperty.call(data, key) && data[key] !== undefined) {
+        Object.assign(profileData, { [key]: data[key] });
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(profileData, "accountType") &&
+        profileData.accountType !== "INDIVIDUAL" && profileData.accountType !== "CORPORATE") {
+      throw new ApiError("Account type tidak valid", 400);
+    }
 
     // 2. Jalankan transaksi
     return this.prisma.$transaction(async (tx) => {
