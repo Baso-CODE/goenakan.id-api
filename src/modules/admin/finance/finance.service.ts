@@ -2,6 +2,7 @@ import { TransactionType } from "@prisma/client";
 import { injectable } from "tsyringe";
 
 import { ApiError } from "../../../utils/api-error";
+import { isMidtransReference } from "./finance-reference-policy";
 import { PaginationService } from "../../pagination/pagination.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import {
@@ -106,6 +107,9 @@ export class FinanceTransactionService {
   // === 3. CREATE TRANSACTION ===
   // Perhatikan bahwa kita menerima userId dari Controller (dari token JWT)
   async createTransaction(data: CreateFinanceTransactionDTO, userId: string) {
+    if (isMidtransReference(data.referenceNumber)) {
+      throw new ApiError("Referensi MIDTRANS dicadangkan untuk pembayaran otomatis", 400);
+    }
     // Validasi apakah kategori ada
     const category = await this.prisma.financeCategory.findUnique({
       where: { id: data.categoryId },
@@ -165,9 +169,15 @@ export class FinanceTransactionService {
       throw new ApiError("Transaksi tidak ditemukan", 404);
     }
 
-    if (data.categoryId) {
+    if (isMidtransReference(existing.referenceNumber)) {
+      throw new ApiError("Transaksi Midtrans bersifat read-only", 403);
+    }
+    if (isMidtransReference(data.referenceNumber)) {
+      throw new ApiError("Referensi MIDTRANS dicadangkan untuk pembayaran otomatis", 400);
+    }
+    if (data.categoryId !== undefined || data.type !== undefined) {
       const category = await this.prisma.financeCategory.findUnique({
-        where: { id: data.categoryId },
+        where: { id: data.categoryId || existing.categoryId },
       });
       if (!category) throw new ApiError("Kategori tidak valid", 404);
 
@@ -229,6 +239,10 @@ export class FinanceTransactionService {
 
     if (!existing) {
       throw new ApiError("Transaksi tidak ditemukan", 404);
+    }
+
+    if (isMidtransReference(existing.referenceNumber)) {
+      throw new ApiError("Transaksi Midtrans bersifat read-only", 403);
     }
 
     return await this.prisma.financeTransaction.delete({
