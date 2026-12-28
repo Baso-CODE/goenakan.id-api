@@ -1,15 +1,14 @@
 import * as ExcelJS from "exceljs";
 import { injectable } from "tsyringe";
 import { ApiError } from "../../../../utils/api-error";
-import { resolveMinimumOrderQuantity } from "../../../../utils/minimum-order-quantity";
 import { translateWithDeepL } from "../../../../utils/deepl-translate";
 import { SlugService } from "../../../../utils/genereateSlug";
+import { resolveMinimumOrderQuantity } from "../../../../utils/minimum-order-quantity";
 import { CloudinaryService } from "../../../cloudinary/cloudinary.service";
 import { PaginationService } from "../../../pagination/pagination.service";
 import { PrismaService } from "../../../prisma/prisma.service";
-import { resolveMediaSelection } from "../../media-library/media-selection";
-import { combinationKey, prepareCreateMedia, prepareVariantUpdateMedia } from "./product-media-selection";
 import { CurrencyConversionService } from "../../currency/convertionCurrency.service";
+import { resolveMediaSelection } from "../../media-library/media-selection";
 import { BatchPriceModifierDTO } from "./dto/batchPriceModifier.dto";
 import { CreatePriceTierDTO, CreateProductDTO } from "./dto/createProduct.dto";
 import { ProductSeoDTO } from "./dto/productSEO.dto";
@@ -21,6 +20,11 @@ import {
   UpdateProductVariantFiles,
   UpdateProductVariantsDTO,
 } from "./dto/updateVariantsProduct.dto";
+import {
+  combinationKey,
+  prepareCreateMedia,
+  prepareVariantUpdateMedia,
+} from "./product-media-selection";
 import {
   buildProductTrackingFields,
   firstTrackingVariantQuery,
@@ -209,46 +213,60 @@ export class ProductService {
     try {
       if (preparedMedia.gallery) {
         for (const entry of preparedMedia.gallery) {
-          const upload = entry.asset ? { secure_url: entry.asset.url, public_id: entry.asset.publicId }
-            : entry.file ? await this.cloudinary.upload(entry.file, { folder: "products", resource_type: "image" })
-            : { secure_url: entry.meta.url!, public_id: entry.meta.publicId || `fe_link_${Date.now()}_${Math.random()}` };
-          uploadedImages.push({ url: upload.secure_url, publicId: upload.public_id,
-            isFeatured: entry.meta.isFeatured || false, altText: entry.meta.altText || data.name || "Product Image" });
+          const upload = entry.asset
+            ? { secure_url: entry.asset.url, public_id: entry.asset.publicId }
+            : entry.file
+              ? await this.cloudinary.upload(entry.file, {
+                  folder: "products",
+                  resource_type: "image",
+                })
+              : {
+                  secure_url: entry.meta.url!,
+                  public_id:
+                    entry.meta.publicId ||
+                    `fe_link_${Date.now()}_${Math.random()}`,
+                };
+          uploadedImages.push({
+            url: upload.secure_url,
+            publicId: upload.public_id,
+            isFeatured: entry.meta.isFeatured || false,
+            altText: entry.meta.altText || data.name || "Product Image",
+          });
         }
       } else {
-      if (imagesMetadata && imagesMetadata.length > 0) {
-        for (const meta of imagesMetadata) {
-          if (meta.url) {
+        if (imagesMetadata && imagesMetadata.length > 0) {
+          for (const meta of imagesMetadata) {
+            if (meta.url) {
+              uploadedImages.push({
+                url: meta.url,
+                publicId:
+                  meta.publicId || `fe_link_${Date.now()}_${Math.random()}`,
+                isFeatured: meta.isFeatured || false,
+                altText: meta.altText || data.name || "Product Image",
+              });
+            }
+          }
+        }
+
+        if (files.images) {
+          const fileMetadataList = (imagesMetadata || []).filter((m) => !m.url);
+          for (let i = 0; i < files.images.length; i++) {
+            const file = files.images[i];
+            const metadata = fileMetadataList[i] || {};
+
+            const uploadResult = await this.cloudinary.upload(file, {
+              folder: "products",
+              resource_type: "image",
+            });
+
             uploadedImages.push({
-              url: meta.url,
-              publicId:
-                meta.publicId || `fe_link_${Date.now()}_${Math.random()}`,
-              isFeatured: meta.isFeatured || false,
-              altText: meta.altText || data.name || "Product Image",
+              url: uploadResult.secure_url,
+              publicId: uploadResult.public_id,
+              isFeatured: metadata.isFeatured || false,
+              altText: metadata.altText || data.name || "Product Image",
             });
           }
         }
-      }
-
-      if (files.images) {
-        const fileMetadataList = (imagesMetadata || []).filter((m) => !m.url);
-        for (let i = 0; i < files.images.length; i++) {
-          const file = files.images[i];
-          const metadata = fileMetadataList[i] || {};
-
-          const uploadResult = await this.cloudinary.upload(file, {
-            folder: "products",
-            resource_type: "image",
-          });
-
-          uploadedImages.push({
-            url: uploadResult.secure_url,
-            publicId: uploadResult.public_id,
-            isFeatured: metadata.isFeatured || false,
-            altText: metadata.altText || data.name || "Product Image",
-          });
-        }
-      }
       }
     } catch (error) {
       if (error instanceof ApiError) throw error;
@@ -526,8 +544,17 @@ export class ProductService {
           });
 
           for (const variant of variantCreates) {
-            const createdVariant = await tx.productVariant.create({ data: variant });
-            createdVariantIds.set(combinationKey(variant.attributeValues.createMany.data.map((entry) => entry.attributeValueId)), createdVariant.id);
+            const createdVariant = await tx.productVariant.create({
+              data: variant,
+            });
+            createdVariantIds.set(
+              combinationKey(
+                variant.attributeValues.createMany.data.map(
+                  (entry) => entry.attributeValueId,
+                ),
+              ),
+              createdVariant.id,
+            );
           }
         }
 
@@ -535,17 +562,40 @@ export class ProductService {
         if (preparedMedia.variants) {
           // Match actual combinations rather than timestamps or list positions.
           for (const entry of preparedMedia.variants) {
-            if (!createdVariantIds.has(combinationKey(entry.meta.attributeValueIds))) throw new ApiError("Image references a variant that was not created", 400);
+            if (
+              !createdVariantIds.has(
+                combinationKey(entry.meta.attributeValueIds),
+              )
+            )
+              throw new ApiError(
+                "Image references a variant that was not created",
+                400,
+              );
           }
           for (const entry of preparedMedia.variants) {
-            const variantId = createdVariantIds.get(combinationKey(entry.meta.attributeValueIds));
-            if (!variantId) throw new ApiError("Image references a variant that was not created", 400);
-            const uploaded = entry.asset ? { secure_url: entry.asset.url, public_id: entry.asset.publicId }
-              : await this.cloudinary.upload(entry.file!, { folder: "products/variants", resource_type: "image" });
-            await tx.productVariantImage.create({ data: {
-              variantId, url: uploaded.secure_url, publicId: uploaded.public_id,
-              isFeatured: entry.meta.isFeatured === true, altText: entry.meta.altText || "",
-            } });
+            const variantId = createdVariantIds.get(
+              combinationKey(entry.meta.attributeValueIds),
+            );
+            if (!variantId)
+              throw new ApiError(
+                "Image references a variant that was not created",
+                400,
+              );
+            const uploaded = entry.asset
+              ? { secure_url: entry.asset.url, public_id: entry.asset.publicId }
+              : await this.cloudinary.upload(entry.file!, {
+                  folder: "products/variants",
+                  resource_type: "image",
+                });
+            await tx.productVariantImage.create({
+              data: {
+                variantId,
+                url: uploaded.secure_url,
+                publicId: uploaded.public_id,
+                isFeatured: entry.meta.isFeatured === true,
+                altText: entry.meta.altText || "",
+              },
+            });
           }
         } else if (files.variantImages && variantImagesMetadata.length > 0) {
           const variants = await tx.productVariant.findMany({
@@ -628,7 +678,8 @@ export class ProductService {
       where: { id },
       include: { itemName: true },
     });
-    if (!existing || existing.potentialKey) throw new ApiError("Product not found", 404);
+    if (!existing || existing.potentialKey)
+      throw new ApiError("Product not found", 404);
 
     const { tagIds, ...productCore } = data;
 
@@ -945,7 +996,15 @@ export class ProductService {
       price: number | string;
     }[],
   ) {
-    if (await this.prisma.product.count({ where: { id, potentialKey: { not: null } } })) throw new ApiError("Potential Product tidak memiliki harga katalog.", 400);
+    if (
+      await this.prisma.product.count({
+        where: { id, potentialKey: { not: null } },
+      })
+    )
+      throw new ApiError(
+        "Potential Product tidak memiliki harga katalog.",
+        400,
+      );
     // 1. VALIDASI DATA (Sama seperti di createProduct)
     if (data.length > 0) {
       // Urutkan berdasarkan minQuantity
@@ -1086,7 +1145,11 @@ export class ProductService {
           },
         });
 
-        if (oldProduct?.potentialKey) throw new ApiError("Potential Product tidak memiliki harga katalog.", 400);
+        if (oldProduct?.potentialKey)
+          throw new ApiError(
+            "Potential Product tidak memiliki harga katalog.",
+            400,
+          );
         const oldBasePrice = oldProduct?.basePrice
           ? Number(oldProduct.basePrice)
           : 0;
@@ -1773,32 +1836,60 @@ export class ProductService {
     },
   ) {
     const selectedMedia = await resolveMediaSelection(
-      this.prisma, metadata?.imageMediaAssetId, file, "product gallery image",
+      this.prisma,
+      metadata?.imageMediaAssetId,
+      file,
+      "product gallery image",
     );
     if (selectedMedia && metadata?.url !== undefined) {
-      throw new ApiError("Choose either URL or Media Library for product image", 400);
+      throw new ApiError(
+        "Choose either URL or Media Library for product image",
+        400,
+      );
     }
     if (selectedMedia) {
-      const product = await this.prisma.product.findUnique({ where: { id }, select: { id: true } });
+      const product = await this.prisma.product.findUnique({
+        where: { id },
+        select: { id: true },
+      });
       if (!product) throw new ApiError("Product not found", 404);
-      if (metadata?.mockupSideName || metadata?.attributeValueId || metadata?.printPositionValueId || metadata?.printSideValueId) {
-        throw new ApiError("Configure attributes and mockups after adding the library image", 400);
+      if (
+        metadata?.mockupSideName ||
+        metadata?.attributeValueId ||
+        metadata?.printPositionValueId ||
+        metadata?.printSideValueId
+      ) {
+        throw new ApiError(
+          "Configure attributes and mockups after adding the library image",
+          400,
+        );
       }
       // Keep the shared Cloudinary asset ID; never substitute an artificial ID.
       // Each gallery row owns its own metadata and mockup/attribute configuration.
-      const isFeatured = metadata?.isFeatured === true || metadata?.isFeatured === "true";
+      const isFeatured =
+        metadata?.isFeatured === true || metadata?.isFeatured === "true";
       await this.prisma.$transaction(async (tx) => {
         const lastImage = await tx.productImage.findFirst({
-          where: { productId: id }, orderBy: { sortOrder: "desc" }, select: { sortOrder: true },
+          where: { productId: id },
+          orderBy: { sortOrder: "desc" },
+          select: { sortOrder: true },
         });
         if (isFeatured) {
-          await tx.productImage.updateMany({ where: { productId: id }, data: { isFeatured: false } });
+          await tx.productImage.updateMany({
+            where: { productId: id },
+            data: { isFeatured: false },
+          });
         }
-        await tx.productImage.create({ data: {
-          productId: id, url: selectedMedia.url, publicId: selectedMedia.publicId,
-          isFeatured, altText: metadata?.altText || "Product Image",
-          sortOrder: (lastImage?.sortOrder ?? -1) + 1,
-        } });
+        await tx.productImage.create({
+          data: {
+            productId: id,
+            url: selectedMedia.url,
+            publicId: selectedMedia.publicId,
+            isFeatured,
+            altText: metadata?.altText || "Product Image",
+            sortOrder: (lastImage?.sortOrder ?? -1) + 1,
+          },
+        });
       });
       return this.getProductById(id);
     }
@@ -2313,7 +2404,11 @@ export class ProductService {
     files: UpdateProductVariantFiles,
   ) {
     const { productId, variants } = dto;
-    const selectedVariantMedia = await prepareVariantUpdateMedia(this.prisma, dto, files);
+    const selectedVariantMedia = await prepareVariantUpdateMedia(
+      this.prisma,
+      dto,
+      files,
+    );
 
     const existingVariants = await this.prisma.productVariant.findMany({
       where: { productId },
@@ -2485,7 +2580,11 @@ export class ProductService {
         const img = FEImages[i];
         const selectedAsset = selectedVariantMedia.get(img);
         if (selectedAsset) {
-          uploadedResults.push({ tempIndex: i, url: selectedAsset.url, publicId: selectedAsset.publicId });
+          uploadedResults.push({
+            tempIndex: i,
+            url: selectedAsset.url,
+            publicId: selectedAsset.publicId,
+          });
         } else if (img.fileIndex != null) {
           const file = allUploadedFiles[img.fileIndex];
           if (!file) continue;
@@ -2849,7 +2948,7 @@ export class ProductService {
 
   // === GET PRODUCT BY ID (INCLUDE MEDIA, VARIANTS, ATTRIBUTES, HIERARCHY) ===
   async getProductById(id: string) {
-    const product = await this.prisma.product.findUnique({
+    const product = await this.prisma.product.findFirst({
       where: { id, potentialKey: null },
       include: {
         category: true,
@@ -4258,7 +4357,8 @@ export class ProductService {
       // ✨ UBAH 2: Menghapus fallback /images/placeholder.jpg dan mengembalikan null
       const imageUrl = product.images.length > 0 ? product.images[0].url : null;
       const nextImageUrl = product.images[1]?.url || null;
-      const secondaryImage = nextImageUrl && nextImageUrl !== imageUrl ? nextImageUrl : null;
+      const secondaryImage =
+        nextImageUrl && nextImageUrl !== imageUrl ? nextImageUrl : null;
 
       return {
         id: product.id,
@@ -4754,8 +4854,15 @@ export class ProductService {
           weightString: vWeight ? `${vWeight} gram` : "-",
           dimensionsString: vDimensionsString,
           attributes,
-          minimumOrderQuantity: resolveMinimumOrderQuantity(product.priceTiers, v.priceTiers),
-          minimumOrderQuantityAir: resolveMinimumOrderQuantity(product.priceTiers, v.priceTiers, true),
+          minimumOrderQuantity: resolveMinimumOrderQuantity(
+            product.priceTiers,
+            v.priceTiers,
+          ),
+          minimumOrderQuantityAir: resolveMinimumOrderQuantity(
+            product.priceTiers,
+            v.priceTiers,
+            true,
+          ),
           priceTiers: formattedVariantTiers,
           priceTiersAir: formattedVariantTiersAir,
           images: v.images.map((img) => ({
@@ -4823,7 +4930,11 @@ export class ProductService {
         });
       }
       if (formattedTiersAir.length === 0 && convertedBasePriceAir !== null) {
-        const minimum = resolveMinimumOrderQuantity(product.priceTiers, [], true);
+        const minimum = resolveMinimumOrderQuantity(
+          product.priceTiers,
+          [],
+          true,
+        );
         formattedTiersAir.push({
           minQty: minimum,
           maxQty: null,
@@ -4950,7 +5061,11 @@ export class ProductService {
         media: combinedMedia,
         variants: formattedVariants,
         minimumOrderQuantity: resolveMinimumOrderQuantity(product.priceTiers),
-        minimumOrderQuantityAir: resolveMinimumOrderQuantity(product.priceTiers, [], true),
+        minimumOrderQuantityAir: resolveMinimumOrderQuantity(
+          product.priceTiers,
+          [],
+          true,
+        ),
         priceTiers: formattedTiers,
         priceTiersAir: formattedTiersAir,
         description: productDescription || "",
